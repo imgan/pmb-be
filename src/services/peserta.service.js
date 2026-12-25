@@ -52,7 +52,7 @@ const sendPesertaCredentialsEmail = async (peserta, plainPassword) => {
         <p>Halo ${peserta.namaLengkap},</p>
         <p>Terima kasih telah melakukan pendaftaran PMB. Berikut adalah akun Anda untuk login:</p>
         <p>Username: <b>${peserta.noTelepon}</b> (nomor HP) atau ${peserta.email}<br/>Password awal: <b>${plainPassword}</b> (nomor HP Anda)</p>
-        <p>Anda akan diminta mengganti password saat login pertama demi keamanan akun.</p>
+        <p>Setelah masuk, lengkapi biodata dan upload dokumen pendaftaran. Password bisa diganti kapan saja lewat menu Ganti Password (disarankan, tidak wajib).</p>
       `,
     });
     return true;
@@ -191,6 +191,8 @@ const updateMyProfile = async (pesertaId, payload) => {
 const deletePeserta = async (id, actorId) => {
   const peserta = await Peserta.findByPk(id);
   if (!peserta) throw new ApiError(404, 'Peserta not found');
+  const mahasiswa = await Mahasiswa.findOne({ where: { pesertaId: id }, attributes: ['nim'] });
+  if (mahasiswa) throw new ApiError(400, `Peserta ini sudah menjadi mahasiswa (NIM ${mahasiswa.nim}), jadi tidak bisa dihapus.`);
   await peserta.update({ updatedBy: actorId });
   await CalonMahasiswa.destroy({ where: { pesertaId: id } });
   await peserta.destroy();
@@ -254,7 +256,7 @@ const resetPasswordPeserta = async (token, newPassword) => {
   await peserta.update({ password: hashedPassword, wajibGantiPassword: false, resetPasswordToken: null, resetPasswordExpires: null });
 };
 
-/** Peserta mengganti password sendiri (wajib saat masih memakai password awal = nomor HP). */
+/** Peserta mengganti password sendiri (opsional; disarankan saat masih memakai password awal = nomor HP). */
 const gantiPasswordSaya = async (pesertaId, { passwordLama, passwordBaru }) => {
   const peserta = await Peserta.scope('withPassword').findByPk(pesertaId);
   if (!peserta) throw new ApiError(404, 'Peserta not found');
@@ -265,7 +267,7 @@ const gantiPasswordSaya = async (pesertaId, { passwordLama, passwordBaru }) => {
   return getPesertaById(pesertaId);
 };
 
-/** Admin mereset password peserta ke default (nomor HP); peserta wajib menggantinya saat login berikutnya. */
+/** Admin mereset password peserta ke default (nomor HP); peserta disarankan menggantinya setelah login. */
 const resetPasswordDefault = async (pesertaId, actorId) => {
   const peserta = await Peserta.findByPk(pesertaId);
   if (!peserta) throw new ApiError(404, 'Peserta not found');

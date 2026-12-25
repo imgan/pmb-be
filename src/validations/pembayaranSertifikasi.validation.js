@@ -16,6 +16,7 @@ const createPembayaranSertifikasi = Joi.object({
   waktuPelaksanaan: Joi.string().max(20).allow(null, ''),
   bayar: Joi.number().min(0).required(),
   kodeBank: Joi.string().max(30).allow(null, ''),
+  akunKasId: Joi.number().integer().positive().allow(null),
   keterangan: Joi.string().max(150).allow(null, ''),
   statusSertifikasi: Joi.string().valid(...STATUS_SERTIFIKASI_OPTIONS),
   buktiPembayaran: Joi.string()
@@ -34,6 +35,7 @@ const updatePembayaranSertifikasi = Joi.object({
   waktuPelaksanaan: Joi.string().max(20).allow(null, ''),
   bayar: Joi.number().min(0),
   kodeBank: Joi.string().max(30).allow(null, ''),
+  akunKasId: Joi.number().integer().positive().allow(null),
   keterangan: Joi.string().max(150).allow(null, ''),
   statusSertifikasi: Joi.string().valid(...STATUS_SERTIFIKASI_OPTIONS),
   buktiPembayaran: Joi.string()

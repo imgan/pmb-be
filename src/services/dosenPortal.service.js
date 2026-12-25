@@ -312,9 +312,12 @@ const ensureRealisasiOwnedByDosen = async (id, dosenId) => {
  * Roster mahasiswa (KRS DISETUJUI) untuk jadwalKuliah dari satu realisasi mengajar,
  * digabung dengan presensi yang sudah pernah diisi dosen untuk realisasi tersebut (kalau ada).
  */
-const getPresensiMahasiswa = async (dosenId, kehadiranDosenId) => {
-  const realisasi = await ensureRealisasiOwnedByDosen(kehadiranDosenId, dosenId);
+const getPresensiMahasiswa = async (dosenId, kehadiranDosenId) =>
+  rosterPresensi(await ensureRealisasiOwnedByDosen(kehadiranDosenId, dosenId));
 
+/** Roster + presensi untuk satu realisasi (dipakai portal Dosen & BAAK). */
+const rosterPresensi = async (realisasi) => {
+  const kehadiranDosenId = realisasi.id;
   const [roster, existing] = await Promise.all([
     KrsDetail.findAll({
       where: { jadwalKuliahId: realisasi.jadwalKuliahId },
@@ -361,9 +364,15 @@ const getPresensiMahasiswa = async (dosenId, kehadiranDosenId) => {
  * benar-benar terdaftar (KRS DISETUJUI) pada jadwalKuliah realisasi ini yang boleh diisi —
  * dicek terhadap roster, tidak boleh cuma mengandalkan mahasiswaId dari client.
  */
-const savePresensiMahasiswa = async (dosenId, kehadiranDosenId, items) => {
-  const realisasi = await ensureRealisasiOwnedByDosen(kehadiranDosenId, dosenId);
+const savePresensiMahasiswa = async (dosenId, kehadiranDosenId, items) =>
+  simpanPresensi(await ensureRealisasiOwnedByDosen(kehadiranDosenId, dosenId), items, null);
 
+/**
+ * Upsert presensi untuk satu realisasi (portal Dosen: actorUserId null; BAAK: id user BAAK yang mengubah, tercatat di
+ * created_by / updated_by).
+ */
+const simpanPresensi = async (realisasi, items, actorUserId = null) => {
+  const kehadiranDosenId = realisasi.id;
   const rosterRows = await KrsDetail.findAll({
     where: { jadwalKuliahId: realisasi.jadwalKuliahId },
     include: [{ model: Krs, as: 'krs', required: true, where: { status: 'DISETUJUI' } }],
@@ -382,15 +391,15 @@ const savePresensiMahasiswa = async (dosenId, kehadiranDosenId, items) => {
         defaults: {
           status: item.status,
           keterangan: item.keterangan || null,
-          createdBy: null,
-          updatedBy: null,
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
         },
       });
-      await row.update({ status: item.status, keterangan: item.keterangan || null, updatedBy: null });
+      await row.update({ status: item.status, keterangan: item.keterangan || null, updatedBy: actorUserId });
     })
   );
 
-  return getPresensiMahasiswa(dosenId, kehadiranDosenId);
+  return rosterPresensi(realisasi);
 };
 
 const listRekapMahasiswa = async (dosenId, query) => {
@@ -451,6 +460,7 @@ const listSilabusMataKuliah = async (dosenId, tahunAjaranId = null) => {
 };
 
 module.exports = {
+  findJadwalKuliahIdsForDosen,
   listJadwalKuliahForDosen,
   listRealisasiMengajar,
   getRingkasanKelas,
@@ -458,6 +468,8 @@ module.exports = {
   deleteRealisasiMengajar,
   getPresensiMahasiswa,
   savePresensiMahasiswa,
+  rosterPresensi,
+  simpanPresensi,
   listRekapMahasiswa,
   listSilabusMataKuliah,
   updateRealisasiMengajar,

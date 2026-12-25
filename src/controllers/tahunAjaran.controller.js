@@ -32,4 +32,9 @@ const activate = catchAsync(async (req, res) => {
   sendResponse(res, 200, { message: 'Tahun ajaran diaktifkan, semester mahasiswa naik otomatis', data });
 });
 
-module.exports = { list, detail, create, update, remove, activate };
+const tindakLanjutMasaStudi = catchAsync(async (req, res) => {
+  const data = await tahunAjaranService.tindakLanjutMasaStudi(req.body, req.user.id);
+  sendResponse(res, 200, { message: 'Status mahasiswa diperbarui', data });
+});
+
+module.exports = { list, detail, create, update, remove, activate, tindakLanjutMasaStudi };

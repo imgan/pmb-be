@@ -2,6 +2,10 @@ const router = require('express').Router();
 const authRoute = require('./auth.route');
 const userRoute = require('./user.route');
 const impersonasiRoute = require('./impersonasi.route');
+const pengaturanFiturRoute = require('./pengaturanFitur.route');
+const medaliRoute = require('./medali.route');
+const unduhanApkRoute = require('./unduhanApk.route');
+const panduanDosenRoute = require('./panduanDosen.route');
 const roleRoute = require('./role.route');
 const menuRoute = require('./menu.route');
 const golonganKelasRoute = require('./golonganKelas.route');
@@ -118,6 +122,7 @@ const pembayaranSpRoute = require('./pembayaranSp.route');
 const laporanKeuanganRoute = require('./laporanKeuangan.route');
 const akuntansiRoute = require('./akuntansi.route');
 const kasirDashboardRoute = require('./kasirDashboard.route');
+const akunKasBankRoute = require('./akunKasBank.route');
 const statistikAkmRoute = require('./statistikAkm.route');
 const publicRoute = require('./public.route');
 const MENU = require('../constants/menuCodes');
@@ -127,6 +132,10 @@ router.use('/public', publicRoute);
 router.use('/auth', authRoute);
 router.use('/users', userRoute);
 router.use('/impersonasi', impersonasiRoute);
+router.use('/pengaturan-fitur', pengaturanFiturRoute);
+router.use('/medali', medaliRoute.admin);
+router.use('/apk-unduhan', unduhanApkRoute.admin);
+router.use('/panduan-dosen', panduanDosenRoute.admin);
 router.use('/roles', roleRoute);
 router.use('/menus', menuRoute);
 router.use('/golongan-kelas', golonganKelasRoute);
@@ -230,11 +239,13 @@ router.use('/keuangan/generate-tagihan', tagihanKuliahRoute);
 router.use('/keuangan/pembayaran-kuliah', pembayaranKuliahRoute);
 router.use('/keuangan/perpanjangan-ta-skripsi', perpanjanganTaSkripsiRoute);
 router.use('/keuangan/pembayaran-ta-skripsi', pembayaranTaSkripsiRoute);
+// Modul Finance (akuntansi lembaga, tabel fin_*).
 router.use('/keuangan/pembayaran-lain', pembayaranLainRoute);
 router.use('/keuangan/pembayaran-sp', pembayaranSpRoute);
 router.use('/keuangan/laporan', laporanKeuanganRoute);
 router.use('/keuangan/akuntansi', akuntansiRoute);
 router.use('/keuangan/kasir-dashboard', kasirDashboardRoute);
+router.use('/keuangan/akun-kas-bank', akunKasBankRoute);
 router.use('/baak/statistik-akm', statistikAkmRoute);
 // Statistik AKM di dashboard Prodi (dibatasi prodiScope lewat /prodi).
 router.use('/prodi/statistik-akm', statistikAkmRoute);
@@ -251,7 +262,9 @@ router.use('/mahasiswa-portal/obrolan', elearningSosialRoute.obrolanMahasiswa);
 router.use('/dosen-portal/obrolan', elearningSosialRoute.obrolanDosen);
 // Lonceng notifikasi portal (chat, komentar, tugas, konten baru, nilai).
 router.use('/dosen-portal/notifikasi', elearningSosialRoute.notifikasiDosen);
+router.use('/dosen-portal/panduan', panduanDosenRoute.dosen);
 router.use('/mahasiswa-portal/notifikasi', elearningSosialRoute.notifikasiMahasiswa);
+router.use('/mahasiswa-portal/medali', medaliRoute.mahasiswa);
 router.use('/dosen-portal', dosenPortalRoute);
 // Portal self-service Mahasiswa: auth & data terpisah total dari sistem User/Role/Menu/Permission admin.
 // Didaftarkan sebelum mahasiswaPortalRoute supaya path-nya tidak tertangkap router portal.

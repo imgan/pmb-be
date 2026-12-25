@@ -54,7 +54,7 @@ const refresh = async (token) => {
 };
 
 const getMe = async (userId) => {
-  const user = await User.scope('withPhoto').findByPk(userId, { include: [{ model: Role, as: 'role' }] });
+  const user = await User.scope(['defaultScope', 'withPhoto']).findByPk(userId, { include: [{ model: Role, as: 'role' }] });
   if (!user) throw new ApiError(404, 'User not found');
 
   const permissions = await RoleMenuPermission.findAll({
@@ -116,7 +116,7 @@ const updateProfile = async (userId, payload) => {
   if (!user) throw new ApiError(404, 'User not found');
 
   await user.update(payload);
-  return User.scope('withPhoto').findByPk(userId, { include: [{ model: Role, as: 'role' }] });
+  return User.scope(['defaultScope', 'withPhoto']).findByPk(userId, { include: [{ model: Role, as: 'role' }] });
 };
 
 module.exports = { login, refresh, getMe, forgotPassword, resetPassword, changePassword, updateProfile };

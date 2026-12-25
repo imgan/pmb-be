@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { sequelize, TahunAjaran, Mahasiswa, Jurusan } = require('../models');
+const { sequelize, TahunAjaran, Mahasiswa, Jurusan, Yudisium } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { getPagination, getPagingMeta } = require('../utils/pagination');
 const { resolveOrder } = require('../utils/sorting');
@@ -91,26 +91,39 @@ const activateTahunAjaran = async (id, actorId) => {
     throw new ApiError(400, 'Tahun ajaran ini sudah aktif');
   }
 
+  // Counter cuti hanya ditambah saat periode ini PERTAMA kali diaktifkan (cutiDiprosesAt masih
+  // kosong). Mengaktifkan ulang periode yang pernah aktif (mis. bolak-balik 2026/2027 ↔ 2027/2028)
+  // tidak menambah lagi, karena tidak ada periode cuti baru yang benar-benar dilalui.
+  const cutiSudahDiproses = !!tahunAjaran.cutiDiprosesAt;
+  let mahasiswaCuti = [];
+
   await sequelize.transaction(async (transaction) => {
     await TahunAjaran.update(
       { isActive: false, updatedBy: actorId },
       { where: { isActive: true, id: { [Op.ne]: id } }, transaction }
     );
-    await tahunAjaran.update({ isActive: true, updatedBy: actorId }, { transaction });
+    await tahunAjaran.update(
+      { isActive: true, updatedBy: actorId, ...(cutiSudahDiproses ? {} : { cutiDiprosesAt: new Date() }) },
+      { transaction }
+    );
+
+    if (cutiSudahDiproses) return;
+    // Mahasiswa sedang cuti: jumlahSemesterCuti otomatis bertambah 1 untuk periode yang baru saja
+    // dilalui, dilakukan sebagai satu bulk update (bukan loop per-mahasiswa).
+    mahasiswaCuti = await Mahasiswa.findAll({
+      where: { isActive: true, statusKeluar: 'CUTI' },
+      attributes: ['id', 'nim', 'namaLengkap', 'jumlahSemesterCuti'],
+      transaction,
+    });
+    if (mahasiswaCuti.length) {
+      await Mahasiswa.increment('jumlahSemesterCuti', {
+        by: 1,
+        where: { id: mahasiswaCuti.map((m) => m.id) },
+        transaction,
+      });
+    }
   });
 
-  // Mahasiswa sedang cuti: jumlahSemesterCuti otomatis bertambah 1 untuk periode yang baru saja
-  // dilalui, dilakukan sebagai satu bulk update (bukan loop per-mahasiswa).
-  const mahasiswaCuti = await Mahasiswa.findAll({
-    where: { isActive: true, statusKeluar: 'CUTI' },
-    attributes: ['id', 'nim', 'namaLengkap', 'jumlahSemesterCuti'],
-  });
-  if (mahasiswaCuti.length) {
-    await Mahasiswa.increment('jumlahSemesterCuti', {
-      by: 1,
-      where: { id: mahasiswaCuti.map((m) => m.id) },
-    });
-  }
   const cutiDiproses = mahasiswaCuti
     .map((m) => ({ id: m.id, nim: m.nim, namaLengkap: m.namaLengkap, jumlahSemesterCutiBaru: m.jumlahSemesterCuti + 1 }))
     .sort((a, b) => a.nim.localeCompare(b.nim));
@@ -126,7 +139,13 @@ const activateTahunAjaran = async (id, actorId) => {
     ],
   });
 
+  // Yang sudah yudisium = sudah lulus, tidak perlu ditinjau lagi.
+  const sudahLulus = new Set(
+    (await Yudisium.findAll({ attributes: ['mahasiswaId'], raw: true })).map((y) => y.mahasiswaId)
+  );
+
   const melebihiMasaStudi = mahasiswaAktif
+    .filter((mhs) => !sudahLulus.has(mhs.id))
     .map((mhs) => {
       const maxSemesterWajar = maxSemesterWajarForJenjang(mhs.jurusan?.jenjangPendidikan);
       return {
@@ -143,12 +162,58 @@ const activateTahunAjaran = async (id, actorId) => {
   return {
     tahunAjaran: await getTahunAjaranById(id),
     totalMahasiswaAktif: mahasiswaAktif.length,
+    cutiSudahDiproses,
     cutiDiproses,
     melebihiMasaStudi,
   };
 };
 
+const hariIni = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+
+/**
+ * Tindak lanjut mahasiswa yang melebihi masa studi (dipilih dari modal hasil aktivasi):
+ *  - LULUS    → dibuatkan data yudisium (tanggal yudisium = hari ini). Status "lulus" di sistem ini
+ *               dibaca dari tabel yudisium (lihat dosenDashboard/simStudentBody), jadi tidak ada
+ *               kolom status yang diubah; No. SK dsb dilengkapi kemudian di menu Yudisium.
+ *  - NONAKTIF → statusKeluar = HABIS_MASA_STUDI, tanggalKeluar = hari ini.
+ * Mahasiswa yang sudah yudisium / sudah berstatus keluar dilewati (tidak ditimpa).
+ */
+const tindakLanjutMasaStudi = async ({ mahasiswaIds, aksi }, actorId) => {
+  const ids = [...new Set(mahasiswaIds)];
+  const tanggal = hariIni();
+
+  return sequelize.transaction(async (transaction) => {
+    const [mahasiswa, yudisium] = await Promise.all([
+      Mahasiswa.findAll({ where: { id: ids }, attributes: ['id', 'statusKeluar'], transaction }),
+      Yudisium.findAll({ where: { mahasiswaId: ids }, attributes: ['mahasiswaId'], raw: true, transaction }),
+    ]);
+    const sudahYudisium = new Set(yudisium.map((y) => y.mahasiswaId));
+    const target = mahasiswa.filter((m) => !m.statusKeluar && !sudahYudisium.has(m.id)).map((m) => m.id);
+
+    if (target.length) {
+      if (aksi === 'LULUS') {
+        await Yudisium.bulkCreate(
+          target.map((mahasiswaId) => ({ mahasiswaId, tanggalYudisium: tanggal, createdBy: actorId, updatedBy: actorId })),
+          { transaction }
+        );
+      } else {
+        await Mahasiswa.update(
+          {
+            statusKeluar: 'HABIS_MASA_STUDI',
+            tanggalKeluar: tanggal,
+            alasanKeluar: 'Melebihi batas masa studi (ditetapkan saat aktivasi tahun ajaran)',
+          },
+          { where: { id: target }, transaction }
+        );
+      }
+    }
+
+    return { aksi, diproses: target, dilewati: ids.filter((id) => !target.includes(id)) };
+  });
+};
+
 module.exports = {
+  tindakLanjutMasaStudi,
   listTahunAjaran,
   getTahunAjaranById,
   createTahunAjaran,

@@ -10,6 +10,8 @@ const DEFAULT_CONFIG = {
   minBayarKrs: 0,
   utsAktif: false,
   minBayarUts: 0,
+  uasAktif: false,
+  minBayarUas: 100,
   nilaiAktif: false,
   minBayarNilai: 0,
 };
@@ -21,6 +23,8 @@ const toConfig = (row) =>
         minBayarKrs: row.minBayarKrs,
         utsAktif: row.utsAktif,
         minBayarUts: row.minBayarUts,
+        uasAktif: row.uasAktif,
+        minBayarUas: row.minBayarUas,
         nilaiAktif: row.nilaiAktif,
         minBayarNilai: row.minBayarNilai,
         updatedAt: row.updatedAt,
@@ -55,6 +59,7 @@ const upsertByJurusan = async (jurusanId, payload, actorId) => {
 const JENIS = {
   krs: { aktif: 'krsAktif', minBayar: 'minBayarKrs', berlaku: 'berlakuKrs', label: 'mengisi KRS' },
   uts: { aktif: 'utsAktif', minBayar: 'minBayarUts', berlaku: 'berlakuUts', label: 'mengikuti UTS' },
+  uas: { aktif: 'uasAktif', minBayar: 'minBayarUas', berlaku: 'berlakuUas', label: 'mengikuti UAS' },
   nilai: { aktif: 'nilaiAktif', minBayar: 'minBayarNilai', berlaku: 'berlakuUas', label: 'melihat nilai, mencetak KHS & daftar nilai sementara' },
 };
 
@@ -81,7 +86,7 @@ const getTotalKeringanan = async (mahasiswaId) => {
 
 const hitungTotalKeringanan = (rows) => {
   const hariIni = todayIso();
-  const total = { krs: 0, uts: 0, nilai: 0 };
+  const total = { krs: 0, uts: 0, uas: 0, nilai: 0 };
   rows
     .filter((row) => !row.sampaiTanggal || String(row.sampaiTanggal).slice(0, 10) >= hariIni)
     .forEach((row) => {
@@ -112,6 +117,7 @@ const bulanKeSemester = (tahunAjaran, now = new Date()) => {
  * ajaran aktif) yang dicicil 6x per bulan:
  * - KRS   : sudah membayar >= minBayarKrs% tagihan semester (15% ≈ 1 bulan)
  * - UTS   : sudah membayar >= minBayarUts% tagihan semester (50% = 3 bulan)
+ * - UAS   : sudah membayar >= minBayarUas% tagihan semester (kesepakatan 100%)
  * - Nilai : sudah membayar >= minBayarNilai% dari cicilan yang jatuh tempo s/d bulan berjalan
  *           (mis. bulan ke-3 -> cicilan bulan 1–3 lunas)
  * Tunggakan lain (semester sebelumnya, biaya lain, tunggakan manual) harus lunas untuk
@@ -120,7 +126,7 @@ const bulanKeSemester = (tahunAjaran, now = new Date()) => {
  */
 const getAksesMahasiswa = async (mahasiswa) => {
   const config = toConfig(await BatasTagihanAkademik.findOne({ where: { jurusanId: mahasiswa.jurusanId } }));
-  const perluHitung = config.krsAktif || config.utsAktif || config.nilaiAktif;
+  const perluHitung = config.krsAktif || config.utsAktif || config.uasAktif || config.nilaiAktif;
   const tahunAjaran = await padananTahunAjaran('keuangan');
   if (!perluHitung) return hitungAkses({ config, tahunAjaran });
 
@@ -142,7 +148,7 @@ const hitungAkses = ({
   config,
   tahunAjaran,
   ringkasan = { totalTunggakan: 0, totalKewajiban: 0 },
-  keringananPerJenis = { krs: 0, uts: 0, nilai: 0 },
+  keringananPerJenis = { krs: 0, uts: 0, uas: 0, nilai: 0 },
   tagihanList = [],
 }) => {
   const { totalTunggakan, totalKewajiban } = ringkasan;
@@ -176,11 +182,13 @@ const hitungAkses = ({
   const target = {
     krs: (config.minBayarKrs / 100) * tagihanSemester,
     uts: (config.minBayarUts / 100) * tagihanSemester,
+    uas: (config.minBayarUas / 100) * tagihanSemester,
     nilai: (config.minBayarNilai / 100) * jatuhTempo,
   };
   const syaratText = {
     krs: `minimal ${formatPersen(config.minBayarKrs)} tagihan semester ini`,
     uts: `minimal ${formatPersen(config.minBayarUts)} tagihan semester ini`,
+    uas: `minimal ${formatPersen(config.minBayarUas)} tagihan semester ini`,
     nilai: `cicilan s/d bulan ke-${bulanKe} dari ${JUMLAH_CICILAN}`,
   };
 
@@ -228,11 +236,12 @@ const hitungAkses = ({
     bulanKe,
     krs: status('krs'),
     uts: status('uts'),
+    uas: status('uas'),
     nilai: status('nilai'),
   };
 };
 
-/** Lempar 403 bila mahasiswa tidak boleh mengakses fitur `jenis` ('krs' | 'uts' | 'nilai'). */
+/** Lempar 403 bila mahasiswa tidak boleh mengakses fitur `jenis` ('krs' | 'uts' | 'uas' | 'nilai'). */
 const assertAksesMahasiswa = async (mahasiswa, jenis) => {
   const akses = await getAksesMahasiswa(mahasiswa);
   if (!akses[jenis].diizinkan) throw new ApiError(403, akses[jenis].pesan);
@@ -240,7 +249,7 @@ const assertAksesMahasiswa = async (mahasiswa, jenis) => {
 
 /**
  * Status cekal semua mahasiswa aktif pada satu prodi (semua baris jurusan dengan kode prodi sama).
- * `jenis` (krs|uts|nilai) + `status` (cekal|boleh) menyaring hasil.
+ * `jenis` (krs|uts|uas|nilai) + `status` (cekal|boleh) menyaring hasil.
  */
 const listStatusMahasiswa = async ({ jurusanId, jenis, status, search }) => {
   if (!jurusanId) throw new ApiError(400, 'Pilih prodi');
@@ -267,7 +276,7 @@ const listStatusMahasiswa = async ({ jurusanId, jenis, status, search }) => {
   const perluIds = mahasiswaList
     .filter((m) => {
       const c = configOf(m);
-      return c.krsAktif || c.utsAktif || c.nilaiAktif;
+      return c.krsAktif || c.utsAktif || c.uasAktif || c.nilaiAktif;
     })
     .map((m) => m.id);
   const [ringkasanMap, keringananList, tagihanList] = perluIds.length
@@ -316,6 +325,7 @@ const listStatusMahasiswa = async ({ jurusanId, jenis, status, search }) => {
       persenDibayar: akses.tagihanSemester > 0 ? Math.round(akses.persenDibayar * 100) / 100 : null,
       krs: akses.krs.diizinkan,
       uts: akses.uts.diizinkan,
+      uas: akses.uas.diizinkan,
       nilai: akses.nilai.diizinkan,
     });
   }

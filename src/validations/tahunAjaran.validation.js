@@ -16,4 +16,10 @@ const updateTahunAjaran = Joi.object({
   isActive: Joi.boolean(),
 }).min(1);
 
-module.exports = { createTahunAjaran, updateTahunAjaran };
+// Tindak lanjut mahasiswa yang melebihi masa studi (dari hasil aktivasi tahun ajaran).
+const tindakLanjutMasaStudi = Joi.object({
+  mahasiswaIds: Joi.array().items(Joi.number().integer().positive()).min(1).max(1000).required(),
+  aksi: Joi.string().valid('LULUS', 'NONAKTIF').required(),
+});
+
+module.exports = { createTahunAjaran, updateTahunAjaran, tindakLanjutMasaStudi };

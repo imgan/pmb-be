@@ -9,7 +9,7 @@ const createMenu = Joi.object({
   orderNumber: Joi.number().integer().default(0),
   isActive: Joi.boolean(),
   isPublic: Joi.boolean(),
-  module: Joi.string().valid('pmb', 'baak', 'sdi', 'prodi', 'keuangan', 'sim', 'admin', 'lms'),
+  module: Joi.string().valid('pmb', 'baak', 'sdi', 'prodi', 'keuangan', 'sim', 'admin', 'lms', 'finance'),
 });
 
 const updateMenu = Joi.object({

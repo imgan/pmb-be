@@ -10,7 +10,11 @@ const {
 } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { kompresGambar } = require('../utils/kompresGambar');
+const { fotoThumbnail } = require('../utils/fotoProfil');
+const { badgeMahasiswa } = require('./medali.service');
 const ExcelJS = require('exceljs');
+const sharp = require('sharp');
+const JSZip = require('jszip');
 const { buildWorkbook, parseWorkbookFromBase64, cellString } = require('../utils/excel');
 const { parseTagline } = require('../utils/elearningTagline');
 const { formatTahunAjaran } = require('../utils/tahunAjaran');
@@ -33,6 +37,34 @@ const MAKS_LAMPIRAN = 10 * 1024 * 1024; // 10 MB (ukuran file asli)
 const q = (sql, replacements) => sequelize.query(sql, { replacements, type: sequelize.QueryTypes.SELECT });
 const round2 = (v) => Math.round(Number(v) * 100) / 100;
 
+// ---- Kunci & jawaban soal kuis (satu jawaban = indeks; multi jawaban = array indeks terurut) ----
+/** Kunci soal sebagai array indeks terurut (soal satu jawaban → [jawabanBenar]). */
+const kunciSoal = (s) => (s.multiJawaban && Array.isArray(s.jawabanBenarList) && s.jawabanBenarList.length ? s.jawabanBenarList : [s.jawabanBenar]);
+/** Jawaban mahasiswa yang valid untuk soal tsb: soal multi → array indeks unik terurut (null bila kosong); selain itu indeks atau null. */
+const bersihkanJawaban = (s, v) => {
+  const valid = (x) => Number.isInteger(x) && x >= 0 && x < s.pilihan.length;
+  if (s.multiJawaban) {
+    const arr = [...new Set((Array.isArray(v) ? v : [v]).filter(valid))].sort((a, b) => a - b);
+    return arr.length ? arr : null;
+  }
+  return valid(v) ? v : null;
+};
+/** Benar bila jawaban tepat sama dengan kunci (soal multi: semua jawaban benar dipilih & tidak ada yang salah). */
+const jawabanTepat = (s, v) => {
+  const kunci = kunciSoal(s);
+  const jawab = v === null || v === undefined ? [] : Array.isArray(v) ? v : [v];
+  return jawab.length === kunci.length && kunci.every((k, i) => k === jawab[i]);
+};
+/** Kunci soal dari payload form dosen (multi: jawabanBenarList, selain itu jawabanBenar) → { jawabanBenar, jawabanBenarList } atau null bila tidak valid. */
+const kunciDariPayload = (s, jumlahPilihan) => {
+  const valid = (x) => Number.isInteger(x) && x >= 0 && x < jumlahPilihan;
+  if (s.multiJawaban) {
+    const list = [...new Set((s.jawabanBenarList ?? []).filter(valid))].sort((a, b) => a - b);
+    return list.length ? { jawabanBenar: list[0], jawabanBenarList: list } : null;
+  }
+  return valid(s.jawabanBenar) ? { jawabanBenar: s.jawabanBenar, jawabanBenarList: null } : null;
+};
+
 /** Mahasiswa aktif di kampus (penerima konten bertarget KAMPUS). */
 const SQL_MHS_AKTIF = 'is_active = 1 AND status_keluar IS NULL';
 const jumlahMahasiswaKampus = async () => Number((await q(`SELECT COUNT(*) AS n FROM mahasiswa WHERE ${SQL_MHS_AKTIF}`))[0].n);
@@ -48,12 +80,22 @@ const pesertaKelas = (jadwalKuliahId) =>
 
 // ---------------------------------------------------------------- Dosen
 
-/** Kelas yang diampu dosen (tahun akademik terpilih) + jumlah peserta & konten e-learning. */
-const listKelasDosen = async (dosenId, tahunAjaranId) => {
-  const jadwal = await listJadwalKuliahForDosen(dosenId, tahunAjaranId);
+/** Id tahun ajaran aktif (null bila belum ada yang diaktifkan). */
+const tahunAjaranAktifId = async () => (await q('SELECT id FROM tahun_ajaran WHERE is_active = 1 ORDER BY id DESC LIMIT 1'))[0]?.id ?? null;
+
+/**
+ * Kelas yang diampu dosen + jumlah peserta & konten e-learning. Periode: tahun akademik terpilih (Setting Tahun
+ * Akademik); bila tidak dipilih = tahun ajaran aktif, sehingga saat pergantian semester My Class otomatis berisi
+ * kelas semester baru. `semua` = seluruh semester (mis. pilihan kelas Laporan Tugas, Riwayat Kelas).
+ */
+const listKelasDosen = async (dosenId, tahunAjaranId, { semua = false } = {}) => {
+  const taId = semua ? null : tahunAjaranId || (await tahunAjaranAktifId());
+  if (!semua && !taId) return [];
+  const jadwal = await listJadwalKuliahForDosen(dosenId, taId);
   if (!jadwal.length) return [];
   const ids = jadwal.map((j) => j.id);
-  const [peserta, konten, pertemuan, terakhir, belumDinilai] = await Promise.all([
+  const taIds = [...new Set(jadwal.map((j) => j.tahunAjaranId).filter(Boolean))];
+  const [peserta, konten, pertemuan, terakhir, belumDinilai, tahunAjaran] = await Promise.all([
     q(
       `SELECT d.jadwal_kuliah_id AS id, COUNT(DISTINCT k.mahasiswa_id) AS n FROM krs_detail d JOIN krs k ON k.id = d.krs_id AND k.status = 'DISETUJUI'
         WHERE d.jadwal_kuliah_id IN (:ids) GROUP BY d.jadwal_kuliah_id`,
@@ -70,7 +112,9 @@ const listKelasDosen = async (dosenId, tahunAjaranId) => {
         WHERE c.jadwal_kuliah_id IN (:ids) AND tj.nilai IS NULL GROUP BY c.jadwal_kuliah_id`,
       { ids }
     ),
+    taIds.length ? q('SELECT id, nama, jenis_semester AS jenisSemester, is_active AS aktif FROM tahun_ajaran WHERE id IN (:taIds)', { taIds }) : [],
   ]);
+  const taOf = new Map(tahunAjaran.map((t) => [Number(t.id), t]));
   const pesertaOf = new Map(peserta.map((r) => [Number(r.id), Number(r.n)]));
   const angkaOf = (rows) => new Map(rows.map((r) => [Number(r.id), Number(r.n)]));
   const pertemuanOf = angkaOf(pertemuan);
@@ -100,8 +144,29 @@ const listKelasDosen = async (dosenId, tahunAjaranId) => {
       pertemuan: pertemuanOf.get(j.id) ?? 0,
       tugasBelumDinilai: belumDinilaiOf.get(j.id) ?? 0,
       kontenTerakhir: terakhirOf.get(j.id) ?? null,
+      tahunAjaranId: j.tahunAjaranId ?? null,
+      tahunAjaran: formatTahunAjaran(taOf.get(Number(j.tahunAjaranId))),
+      tahunAjaranAktif: !!Number(taOf.get(Number(j.tahunAjaranId))?.aktif ?? 0),
     };
   });
+};
+
+/**
+ * Riwayat Kelas dosen: kelas yang pernah diampu pada semester yang sudah tidak aktif, dikelompokkan per
+ * tahun ajaran (terbaru dulu). Kelasnya tetap bisa dibuka (materi, nilai, laporan tugas).
+ */
+const riwayatKelasDosen = async (dosenId) => {
+  const kelas = (await listKelasDosen(dosenId, null, { semua: true })).filter((k) => k.tahunAjaranId);
+  if (!kelas.length) return [];
+  const ta = await q(
+    'SELECT id, nama, jenis_semester AS jenisSemester, tahun_mulai AS tahunMulai FROM tahun_ajaran WHERE id IN (:ids) AND is_active = 0 ORDER BY tahun_mulai DESC, jenis_semester DESC, id DESC',
+    { ids: [...new Set(kelas.map((k) => Number(k.tahunAjaranId)))] }
+  );
+  return ta.map((t) => ({
+    id: Number(t.id),
+    nama: formatTahunAjaran(t),
+    kelas: kelas.filter((k) => Number(k.tahunAjaranId) === Number(t.id)),
+  }));
 };
 
 const ringkasKonten = (k, extra = {}) => ({
@@ -165,6 +230,11 @@ const namaDosenMap = async (konten) => {
   const rows = await q("SELECT id, CONCAT_WS(', ', NULLIF(nama_lengkap, ''), NULLIF(gelar, '')) AS nama FROM dosen WHERE id IN (:ids)", { ids });
   return new Map(rows.map((r) => [Number(r.id), r.nama]));
 };
+/** Thumbnail foto dosen penerbit per dosenId (Map; tanpa foto = tidak ada). */
+const fotoDosenMap = async (konten) => {
+  const foto = await fotoThumbnail([...new Set(konten.map((k) => k.dosenId).filter(Boolean))].map((id) => `D${id}`));
+  return new Map(Object.entries(foto).map(([k, v]) => [Number(k.slice(1)), v]));
+};
 
 /** Detail kelas untuk halaman e-learning dosen: info kelas, peserta, daftar konten + statistik penerima/kuis. */
 const kelasDosen = async (dosenId, jadwalKuliahId) => {
@@ -187,11 +257,12 @@ const kelasDosen = async (dosenId, jadwalKuliahId) => {
     : [[], [], []];
   const ambil = (rows, id, f = 'n') => Number(rows.find((r) => Number(r.id) === id)?.[f] ?? 0);
   const nKampus = konten.some((k) => k.target === 'KAMPUS') ? await jumlahMahasiswaKampus() : 0;
-  const [dosenOf, lihat, rencana] = await Promise.all([
+  const [dosenOf, lihat, rencana, fotoOf] = await Promise.all([
     namaDosenMap(konten),
     statLihat(konten.map((x) => x.id)),
     // Rencana pertemuan dari RPS mata kuliah (periode berlaku); gagal → tanpa judul sesi.
     jadwalPerkuliahan(jadwal.id, null).catch(() => null),
+    fotoDosenMap(konten),
   ]);
   // Sesi pembelajaran: pertemuan 1..N (min. 16 / sesuai RPS / pertemuan konten tertinggi) + judul dari RPS.
   const jumlahPerSesi = new Map();
@@ -222,6 +293,7 @@ const kelasDosen = async (dosenId, jadwalKuliahId) => {
     konten: konten.map((k) =>
       ringkasKonten(k, {
         namaDosen: dosenOf.get(k.dosenId) ?? null,
+        fotoDosen: fotoOf.get(k.dosenId) ?? null,
         jumlahPenerima: k.target === 'SEMUA' ? peserta.length : k.target === 'KAMPUS' ? nKampus : ambil(penerima, k.id),
         jumlahSoal: ambil(soal, k.id),
         sudahMengerjakan: ambil(jawaban, k.id),
@@ -256,7 +328,12 @@ const listKontenDosen = async (dosenId, tahunAjaranId) => {
   const ambil = (rows, id, f = 'n') => Number(rows.find((r) => Number(r.id) === id)?.[f] ?? 0);
   const kelasOf = new Map(kelas.map((k) => [k.id, k]));
   const nKampus = konten.some((k) => k.target === 'KAMPUS') ? await jumlahMahasiswaKampus() : 0;
-  const [dosenOf, lihat, interaksi] = await Promise.all([namaDosenMap(konten), statLihat(konten.map((x) => x.id)), statInteraksi(konten.map((x) => x.id), dosenId)]);
+  const [dosenOf, lihat, interaksi, fotoOf] = await Promise.all([
+    namaDosenMap(konten),
+    statLihat(konten.map((x) => x.id)),
+    statInteraksi(konten.map((x) => x.id), dosenId),
+    fotoDosenMap(konten),
+  ]);
   return kelas
     .map((k) => ({
       kelas: { id: k.id, kelas: k.kelas, kodeMataKuliah: k.kodeMataKuliah, namaMataKuliah: k.namaMataKuliah, ikon: k.ikon, sks: k.sks, peserta: k.peserta },
@@ -265,6 +342,7 @@ const listKontenDosen = async (dosenId, tahunAjaranId) => {
         .map((c) =>
           ringkasKonten(c, {
             namaDosen: dosenOf.get(c.dosenId) ?? null,
+            fotoDosen: fotoOf.get(c.dosenId) ?? null,
             jumlahPenerima: c.target === 'SEMUA' ? kelasOf.get(k.id).peserta : c.target === 'KAMPUS' ? nKampus : ambil(penerima, c.id),
             jumlahSoal: ambil(soal, c.id),
             sudahMengerjakan: ambil(jawaban, c.id),
@@ -352,7 +430,7 @@ const laporanKelas = async (dosenId, jadwalKuliahId) => {
  * - tugas: kuis & tugas e-learning terbit yang masih ada penerima belum mengerjakan / mengumpulkan (tenggat terdekat dulu).
  */
 const ringkasanDosen = async (dosenId, tahunAjaranId) => {
-  const taId = tahunAjaranId || (await q('SELECT id FROM tahun_ajaran WHERE is_active = 1 ORDER BY id DESC LIMIT 1'))[0]?.id || null;
+  const taId = tahunAjaranId || (await tahunAjaranAktifId());
   const kelas = await listJadwalKuliahForDosen(dosenId, taId);
   const jadwal = kelas.map((j) => ({
     id: j.id,
@@ -443,26 +521,39 @@ const toggleSukaDosen = async (dosenId, kontenId) => {
   return { disukai: !ada, suka: Number(r.n) };
 };
 
+/** Bentuk baris komentar + foto profil pelaku (thumbnail; null = tampilkan inisial). */
+const bentukKomentar = async (rows, milikSaya) => {
+  const kunci = (r) => (r.dosenId ? `D${r.dosenId}` : `M${r.mahasiswaId}`);
+  const [foto, badge] = await Promise.all([
+    fotoThumbnail(rows.map(kunci)),
+    // Badge medali penulis komentar mahasiswa; opsional, galat tidak menggagalkan daftar komentar.
+    badgeMahasiswa(rows.filter((r) => !r.dosenId).map((r) => r.mahasiswaId)).catch(() => new Map()),
+  ]);
+  return rows.map((r) => ({
+    id: r.id,
+    isi: r.isi,
+    createdAt: r.createdAt,
+    nama: r.nama || '-',
+    peran: r.dosenId ? 'DOSEN' : 'MAHASISWA',
+    foto: foto[kunci(r)] ?? null,
+    medali: r.dosenId ? [] : badge.get(Number(r.mahasiswaId)) ?? [],
+    milikSaya: milikSaya(r),
+  }));
+};
+
 /** Komentar konten (terlama → terbaru) dengan nama pelaku (dosen / mahasiswa). */
 const listKomentarDosen = async (dosenId, kontenId) => {
   const konten = await findKontenDosen(dosenId, kontenId);
   const rows = await q(
     `SELECT c.id, c.isi, c.created_at AS createdAt, c.dosen_id AS dosenId, c.mahasiswa_id AS mahasiswaId,
-            COALESCE(CONCAT_WS(', ', NULLIF(d.nama_lengkap, ''), NULLIF(d.gelar, '')), m.nama_lengkap) AS nama
+            COALESCE(NULLIF(CONCAT_WS(', ', NULLIF(d.nama_lengkap, ''), NULLIF(d.gelar, '')), ''), m.nama_lengkap) AS nama
        FROM elearning_komentar c
        LEFT JOIN dosen d ON d.id = c.dosen_id
        LEFT JOIN mahasiswa m ON m.id = c.mahasiswa_id
       WHERE c.konten_id = :k ORDER BY c.created_at ASC, c.id ASC`,
     { k: konten.id }
   );
-  return rows.map((r) => ({
-    id: r.id,
-    isi: r.isi,
-    createdAt: r.createdAt,
-    nama: r.nama ?? '-',
-    peran: r.dosenId ? 'DOSEN' : 'MAHASISWA',
-    milikSaya: Number(r.dosenId) === Number(dosenId),
-  }));
+  return bentukKomentar(rows, (r) => Number(r.dosenId) === Number(dosenId));
 };
 
 const tambahKomentarDosen = async (dosenId, kontenId, isi) => {
@@ -574,14 +665,21 @@ const getKontenDosen = async (dosenId, kontenId) => {
     daftarBerkas(konten.id),
   ]);
   return {
-    ...ringkasKonten(konten, { namaDosen: (await namaDosenMap([konten])).get(konten.dosenId) ?? null }),
+    ...ringkasKonten(konten, { namaDosen: (await namaDosenMap([konten])).get(konten.dosenId) ?? null, fotoDosen: (await fotoDosenMap([konten])).get(konten.dosenId) ?? null }),
     isi: konten.isi,
     lampiran: konten.lampiran,
     videoUrls: konten.videoUrls,
     ...berkas,
     penerima: penerima.map((p) => p.mahasiswaId),
     grup: konten.target === 'GRUP' ? susunGrup(penerima) : [],
-    soal: soal.map((s) => ({ id: s.id, pertanyaan: s.pertanyaan, pilihan: s.pilihan, jawabanBenar: s.jawabanBenar })),
+    soal: soal.map((s) => ({
+      id: s.id,
+      pertanyaan: s.pertanyaan,
+      pilihan: s.pilihan,
+      jawabanBenar: s.jawabanBenar,
+      multiJawaban: !!s.multiJawaban,
+      jawabanBenarList: s.multiJawaban ? kunciSoal(s) : null,
+    })),
     // Soal kuis terkunci bila sudah ada mahasiswa yang mengerjakan.
     soalTerkunci: jumlahJawaban > 0,
   };
@@ -671,10 +769,9 @@ const saveKonten = async (dosenId, jadwalKuliahId, payload, kontenId = null) => 
       const pilihan = (s.pilihan ?? []).map((p) => String(p ?? '').trim());
       if (!String(s.pertanyaan ?? '').trim()) throw new ApiError(400, `Pertanyaan soal ${i + 1} wajib diisi`);
       if (pilihan.length < 2 || pilihan.some((p) => !p)) throw new ApiError(400, `Soal ${i + 1}: minimal 2 pilihan jawaban & tidak boleh kosong`);
-      if (!Number.isInteger(s.jawabanBenar) || s.jawabanBenar < 0 || s.jawabanBenar >= pilihan.length) {
-        throw new ApiError(400, `Soal ${i + 1}: tentukan jawaban yang benar`);
-      }
-      return { urutan: i + 1, pertanyaan: String(s.pertanyaan).trim(), pilihan, jawabanBenar: s.jawabanBenar };
+      const kunci = kunciDariPayload(s, pilihan.length);
+      if (!kunci) throw new ApiError(400, `Soal ${i + 1}: tentukan jawaban yang benar`);
+      return { urutan: i + 1, pertanyaan: String(s.pertanyaan).trim(), pilihan, multiJawaban: !!s.multiJawaban, ...kunci };
     });
     if (!soal.length) throw new ApiError(400, 'Kuis minimal berisi satu soal');
     if (lama && (await ElearningJawaban.count({ where: { kontenId: lama.id } }))) {
@@ -682,9 +779,9 @@ const saveKonten = async (dosenId, jadwalKuliahId, payload, kontenId = null) => 
       const sekarang = (await ElearningSoal.findAll({ where: { kontenId: lama.id }, order: [['urutan', 'ASC'], ['id', 'ASC']] })).map((s) => ({
         pertanyaan: s.pertanyaan,
         pilihan: s.pilihan,
-        jawabanBenar: s.jawabanBenar,
+        kunci: kunciSoal(s),
       }));
-      const baru = soal.map(({ pertanyaan, pilihan, jawabanBenar }) => ({ pertanyaan, pilihan, jawabanBenar }));
+      const baru = soal.map((s) => ({ pertanyaan: s.pertanyaan, pilihan: s.pilihan, kunci: kunciSoal(s) }));
       if (JSON.stringify(sekarang) !== JSON.stringify(baru)) throw new ApiError(400, 'Soal tidak bisa diubah karena sudah ada mahasiswa yang mengerjakan kuis ini');
       soal = null;
     }
@@ -867,14 +964,14 @@ const hasilKuis = async (dosenId, kontenId) => {
  * Konten terbit yang boleh diakses mahasiswa: di dalam periode tayang, dan (target KAMPUS & mahasiswa aktif) atau
  * (mengikuti kelasnya & target SEMUA / PILIHAN yang memuat dirinya).
  */
-const kontenUntukMahasiswa = (mahasiswaId, kontenId = null) =>
+const kontenUntukMahasiswa = (mahasiswaId, kontenId = null, { semesterAktif = false } = {}) =>
   q(
     `SELECT c.id, c.jadwal_kuliah_id AS jadwalKuliahId, c.jenis, c.target, c.judul, c.deskripsi, c.url, c.lampiran_nama AS lampiranNama,
             c.video_urls AS videoUrls, ${sqlSampul('c', 'thumb')} AS sampul, ${sqlSampul('c', 'id')} AS sampulId,
             c.kategori, c.tagline, c.is_wajib AS isWajib, c.prasyarat_id AS prasyaratId, c.pertemuan_ke AS pertemuanKe, c.tenggat, c.tersedia_sampai AS tersediaSampai, c.created_at AS createdAt,
             c.durasi_menit AS durasiMenit, c.tampilkan_hasil AS tampilkanHasil, c.acak_soal AS acakSoal,
             j.kelas, j.kode_mata_kuliah AS kodeMataKuliah, j.nama_mata_kuliah AS namaMataKuliah,
-            CONCAT_WS(', ', NULLIF(d.nama_lengkap, ''), NULLIF(d.gelar, '')) AS dosen,
+            CONCAT_WS(', ', NULLIF(d.nama_lengkap, ''), NULLIF(d.gelar, '')) AS dosen, c.dosen_id AS dosenId,
             a.skor, a.benar, a.jumlah_soal AS jumlahSoal, a.created_at AS dikerjakan, pg.created_at AS ditandaiSelesai,
             tj.updated_at AS dikumpulkan, tj.terlambat, tj.nilai AS nilaiTugas, tj.catatan AS catatanTugas,
             dr.updated_at AS drafDisimpan, dr.jawaban AS drafJawaban, dr.mulai_at AS mulaiAt
@@ -889,6 +986,7 @@ const kontenUntukMahasiswa = (mahasiswaId, kontenId = null) =>
         AND (c.tersedia_mulai IS NULL OR c.tersedia_mulai <= NOW())
         AND (c.tersedia_sampai IS NULL OR c.tersedia_sampai >= NOW())
         ${kontenId ? 'AND c.id = :kontenId' : ''}
+        ${semesterAktif ? "AND (c.target = 'KAMPUS' OR j.tahun_ajaran_id IN (SELECT ta.id FROM tahun_ajaran ta WHERE ta.is_active = 1))" : ''}
         AND (
           (c.target = 'KAMPUS' AND EXISTS (SELECT 1 FROM mahasiswa mm WHERE mm.id = :mhs AND mm.is_active = 1 AND mm.status_keluar IS NULL))
           OR (
@@ -973,8 +1071,8 @@ const AKSI_SELESAI = { KUIS: 'mengerjakan kuis', TUGAS: 'mengumpulkan tugas', VI
  * Konten mahasiswa + status selesai & terkunci. Terkunci bila prasyaratnya (yang juga ditujukan ke mahasiswa ini &
  * sudah terbit) belum diselesaikan; prasyarat yang tidak bisa diakses mahasiswa diabaikan.
  */
-const kontenDenganStatus = async (mahasiswaId) => {
-  const rows = await kontenUntukMahasiswa(mahasiswaId);
+const kontenDenganStatus = async (mahasiswaId, opsi = {}) => {
+  const rows = await kontenUntukMahasiswa(mahasiswaId, null, opsi);
   const byId = new Map(rows.map((r) => [r.id, r]));
   return rows.map((r) => {
     const syarat = r.prasyaratId ? byId.get(r.prasyaratId) : null;
@@ -996,14 +1094,22 @@ const kontenTerbuka = async (mahasiswaId, kontenId, label = 'Konten') => {
   return r;
 };
 
-/** Daftar konten mahasiswa + nama dosen penerbit, jumlah dilihat & interaksi timeline (suka / komentar). */
+/**
+ * Daftar konten mahasiswa (Beranda / Timeline) + nama dosen penerbit, jumlah dilihat & interaksi (suka / komentar).
+ * Hanya kelas semester aktif (+ konten untuk seluruh kampus); konten semester lampau ada di Learning History.
+ */
 const listKontenMahasiswa = async (mahasiswaId) => {
-  const rows = await kontenDenganStatus(mahasiswaId);
+  const rows = await kontenDenganStatus(mahasiswaId, { semesterAktif: true });
   const ids = rows.map((r) => r.id);
-  const [lihat, interaksi] = await Promise.all([statLihat(ids), statInteraksiMahasiswa(ids, mahasiswaId)]);
+  const [lihat, interaksi, foto] = await Promise.all([
+    statLihat(ids),
+    statInteraksiMahasiswa(ids, mahasiswaId),
+    fotoThumbnail(rows.filter((r) => r.dosenId).map((r) => `D${r.dosenId}`)),
+  ]);
   return rows.map((r) => ({
     ...bentukMhs(r),
     namaDosen: r.dosen ?? null,
+    fotoDosen: foto[`D${r.dosenId}`] ?? null,
     dilihat: lihat.get(r.id) ?? LIHAT_KOSONG,
     interaksi: interaksi.get(r.id) ?? { suka: 0, disukai: false, komentar: 0 },
   }));
@@ -1050,21 +1156,14 @@ const listKomentarMahasiswa = async (mahasiswaId, kontenId) => {
   const konten = await kontenTerlihat(mahasiswaId, kontenId);
   const rows = await q(
     `SELECT c.id, c.isi, c.created_at AS createdAt, c.dosen_id AS dosenId, c.mahasiswa_id AS mahasiswaId,
-            COALESCE(CONCAT_WS(', ', NULLIF(d.nama_lengkap, ''), NULLIF(d.gelar, '')), m.nama_lengkap) AS nama
+            COALESCE(NULLIF(CONCAT_WS(', ', NULLIF(d.nama_lengkap, ''), NULLIF(d.gelar, '')), ''), m.nama_lengkap) AS nama
        FROM elearning_komentar c
        LEFT JOIN dosen d ON d.id = c.dosen_id
        LEFT JOIN mahasiswa m ON m.id = c.mahasiswa_id
       WHERE c.konten_id = :k ORDER BY c.created_at ASC, c.id ASC`,
     { k: konten.id }
   );
-  return rows.map((r) => ({
-    id: r.id,
-    isi: r.isi,
-    createdAt: r.createdAt,
-    nama: r.nama ?? '-',
-    peran: r.dosenId ? 'DOSEN' : 'MAHASISWA',
-    milikSaya: Number(r.mahasiswaId) === Number(mahasiswaId),
-  }));
+  return bentukKomentar(rows, (r) => Number(r.mahasiswaId) === Number(mahasiswaId));
 };
 
 const tambahKomentarMahasiswa = async (mahasiswaId, kontenId, isi) => {
@@ -1299,7 +1398,10 @@ const getKontenMahasiswa = async (mahasiswaId, kontenId) => {
           id: s.id,
           pertanyaan: s.pertanyaan,
           pilihan: s.pilihan,
-          ...(jawaban && tampil ? { jawabanBenar: s.jawabanBenar, jawabanAnda: jawaban.jawaban[s.id] ?? null } : {}),
+          multiJawaban: !!s.multiJawaban,
+          ...(jawaban && tampil
+            ? { jawabanBenar: s.jawabanBenar, jawabanBenarList: kunciSoal(s), jawabanAnda: jawaban.jawaban[s.id] ?? null }
+            : {}),
         }));
     data.jumlahSoal = soal.length;
   }
@@ -1384,7 +1486,7 @@ const kumpulkanTugas = async (mahasiswaId, kontenId, { isi, lampiran, lampiranNa
 /** Jumlah soal yang sudah dipilih jawabannya di draf (JSON). */
 const hitungTerjawab = (json) => {
   try {
-    return Object.values(JSON.parse(json || '{}')).filter((v) => Number.isInteger(v)).length;
+    return Object.values(JSON.parse(json || '{}')).filter((v) => Number.isInteger(v) || (Array.isArray(v) && v.length)).length;
   } catch {
     return 0;
   }
@@ -1399,9 +1501,9 @@ const simpanDrafKuis = async (mahasiswaId, kontenId, jawaban = {}) => {
   if (r.durasiMenit && !r.mulaiAt) throw new ApiError(400, 'Mulai kuis terlebih dahulu');
   const batas = batasAkhirKuis(r);
   if (r.durasiMenit && batas && batas.getTime() + TOLERANSI_KIRIM_MS < Date.now()) throw new ApiError(400, 'Waktu pengerjaan kuis sudah habis');
-  const soal = await ElearningSoal.findAll({ where: { kontenId: r.id }, attributes: ['id', 'pilihan'] });
-  // Hanya simpan jawaban untuk soal kuis ini dengan indeks pilihan yang valid.
-  const bersih = Object.fromEntries(soal.map((s) => [s.id, Number.isInteger(jawaban[s.id]) && jawaban[s.id] >= 0 && jawaban[s.id] < s.pilihan.length ? jawaban[s.id] : null]));
+  const soal = await ElearningSoal.findAll({ where: { kontenId: r.id }, attributes: ['id', 'pilihan', 'multiJawaban'] });
+  // Hanya simpan jawaban untuk soal kuis ini dengan indeks pilihan yang valid (soal multi: array indeks).
+  const bersih = Object.fromEntries(soal.map((s) => [s.id, bersihkanJawaban(s, jawaban[s.id])]));
   await sequelize.query(
     'INSERT INTO elearning_kuis_draf (konten_id, mahasiswa_id, jawaban, created_at, updated_at) VALUES (:k, :m, :j, NOW(), NOW()) ON DUPLICATE KEY UPDATE jawaban = VALUES(jawaban), updated_at = NOW()',
     { replacements: { k: r.id, m: mahasiswaId, j: JSON.stringify(bersih) } }
@@ -1427,8 +1529,9 @@ const kirimJawaban = async (mahasiswaId, kontenId, jawaban = {}) => {
       sumber = {};
     }
   }
-  const bersih = Object.fromEntries(soal.map((s) => [s.id, Number.isInteger(sumber[s.id]) ? sumber[s.id] : null]));
-  const benar = soal.filter((s) => bersih[s.id] === s.jawabanBenar).length;
+  const bersih = Object.fromEntries(soal.map((s) => [s.id, bersihkanJawaban(s, sumber[s.id])]));
+  // Soal multi jawaban: benar hanya bila semua jawaban benar dipilih & tidak ada pilihan salah (tanpa nilai parsial).
+  const benar = soal.filter((s) => jawabanTepat(s, bersih[s.id])).length;
   const skor = round2((benar / soal.length) * 100);
   await ElearningJawaban.create({ kontenId: r.id, mahasiswaId, jawaban: bersih, benar, jumlahSoal: soal.length, skor });
   // Draf tidak diperlukan lagi setelah jawaban akhir dikirim.
@@ -1597,6 +1700,53 @@ const tulisSheet = (workbook, nama, judul, info, kolom, rows) => {
   return ws;
 };
 
+/** Lampiran jawaban tugas (data URI) untuk id-id jawaban; hanyaGambar = hanya image/*. */
+const lampiranJawabanBanyak = (ids, hanyaGambar = false) =>
+  ids.length
+    ? q(
+        `SELECT id, lampiran, lampiran_nama AS lampiranNama FROM elearning_tugas_jawaban
+         WHERE id IN (:ids) AND lampiran IS NOT NULL${hanyaGambar ? " AND lampiran LIKE 'data:image/%'" : ''}`,
+        { ids }
+      )
+    : Promise.resolve([]);
+const bufferDariDataUri = (uri) => {
+  const s = String(uri ?? '');
+  const i = s.indexOf(',');
+  return i < 0 ? null : Buffer.from(s.slice(i + 1), 'base64');
+};
+const LEBAR_THUMB = 200; // px, sisi terpanjang thumbnail lampiran gambar di Excel
+
+/** Sisipkan thumbnail lampiran gambar ke kolom File sheet detail (baris pertama data = barisAwal). */
+const sisipkanGambarLampiran = async (workbook, ws, kolom, rows, barisAwal) => {
+  const idxFile = kolom.findIndex((k) => k.key === 'file');
+  if (idxFile < 0) return 0;
+  const gambar = new Map((await lampiranJawabanBanyak(rows.map((r) => r.jawabanId).filter(Boolean), true)).map((g) => [g.id, g.lampiran]));
+  if (!gambar.size) return 0;
+  ws.getColumn(idxFile + 1).width = 30;
+  let jumlah = 0;
+  for (let n = 0; n < rows.length; n += 1) {
+    const uri = gambar.get(rows[n].jawabanId);
+    if (!uri) continue;
+    try {
+      const { data, info } = await sharp(bufferDariDataUri(uri))
+        .rotate()
+        .resize({ width: LEBAR_THUMB, height: LEBAR_THUMB, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 72 })
+        .toBuffer({ resolveWithObject: true });
+      const imageId = workbook.addImage({ buffer: data, extension: 'jpeg' });
+      const baris = ws.getRow(barisAwal + n);
+      baris.height = Math.max(baris.height ?? 15, info.height * 0.75 + 38);
+      // Nama file tetap di bawah gambar.
+      baris.getCell(idxFile + 1).alignment = { vertical: 'bottom', wrapText: true };
+      ws.addImage(imageId, { tl: { col: idxFile + 0.05, row: barisAwal + n - 1 + 0.05 }, ext: { width: info.width, height: info.height }, editAs: 'oneCell' });
+      jumlah += 1;
+    } catch {
+      // Gambar rusak / format tak didukung → cukup nama file.
+    }
+  }
+  return jumlah;
+};
+
 /** Excel laporan tugas: sheet Rekap Nilai (mahasiswa × tugas) + satu sheet detail per tugas. */
 const exportLaporanTugas = async (dosenId, jadwalKuliahId, kontenId = null) => {
   const { kelas, detail } = await dataLaporanTugas(dosenId, jadwalKuliahId, kontenId);
@@ -1655,9 +1805,11 @@ const exportLaporanTugas = async (dosenId, jadwalKuliahId, kontenId = null) => {
     { header: 'Catatan Dosen', key: 'catatan', width: 35 },
     { header: 'Dinilai (WIB)', key: 'dinilai', width: 19 },
   ];
-  detail.forEach((d, i) => {
+  for (let i = 0; i < detail.length; i += 1) {
+    const d = detail[i];
     const { konten, ringkasan } = d;
     const rows = d.rows.map((r, n) => ({
+      jawabanId: r.lampiranNama ? r.jawabanId : null,
       no: n + 1,
       nim: r.nim,
       nama: r.nama,
@@ -1679,15 +1831,54 @@ const exportLaporanTugas = async (dosenId, jadwalKuliahId, kontenId = null) => {
       diunduh,
     ];
     const kolom = konten.target === 'GRUP' ? kolomDetail : kolomDetail.filter((k) => k.key !== 'grup' && k.key !== 'oleh');
-    tulisSheet(workbook, namaSheet(`T${i + 1} ${konten.judul}`, dipakai), `Tugas: ${konten.judul}`, info, kolom, rows);
-  });
+    const ws = tulisSheet(workbook, namaSheet(`T${i + 1} ${konten.judul}`, dipakai), `Tugas: ${konten.judul}`, info, kolom, rows);
+    await sisipkanGambarLampiran(workbook, ws, kolom, rows, ws.rowCount - rows.length + 1);
+  }
   if (!detail.length) tulisSheet(workbook, 'Rekap Nilai', `Laporan Tugas — ${judulKelas}`, [diunduh, 'Belum ada tugas di kelas ini.'], [{ header: '-', key: 'x' }], []);
 
   const aman = (t) => String(t ?? '').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
   const filename = kontenId
     ? `laporan-tugas-${aman(detail[0].konten.judul).slice(0, 40)}-${aman(kelas.kodeMataKuliah)}-${aman(kelas.kelas)}.xlsx`
     : `laporan-tugas-${aman(kelas.kodeMataKuliah)}-${aman(kelas.kelas)}.xlsx`;
-  return { workbook, filename };
+  return { workbook, filename, detail };
+};
+
+/**
+ * ZIP laporan tugas: Excel laporan (sama dengan exportLaporanTugas) + semua file jawaban mahasiswa,
+ * satu folder per tugas, nama file "NIM_Nama_namaasli". Lampiran diambil per tugas agar memori tidak menumpuk sekaligus.
+ */
+const exportLaporanTugasZip = async (dosenId, jadwalKuliahId, kontenId = null) => {
+  const { workbook, filename, detail } = await exportLaporanTugas(dosenId, jadwalKuliahId, kontenId);
+  const zip = new JSZip();
+  zip.file(filename, await workbook.xlsx.writeBuffer());
+  const bersih = (t, maks = 80) =>
+    String(t ?? '')
+      .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maks) || 'tanpa-nama';
+  let jumlahFile = 0;
+  for (let i = 0; i < detail.length; i += 1) {
+    const d = detail[i];
+    const folder = zip.folder(bersih(`T${i + 1} ${d.konten.judul}`, 60));
+    const pemilik = new Map(d.rows.filter((r) => r.jawabanId && r.lampiranNama).map((r) => [r.jawabanId, r]));
+    const lampiran = await lampiranJawabanBanyak([...pemilik.keys()]);
+    const dipakai = new Set();
+    for (const l of lampiran) {
+      const buf = bufferDariDataUri(l.lampiran);
+      if (!buf) continue;
+      const r = pemilik.get(l.id);
+      let nama = bersih(`${r.nim ?? ''}_${r.nama ?? ''}_${l.lampiranNama ?? 'lampiran'}`, 150);
+      for (let k = 2; dipakai.has(nama.toLowerCase()); k += 1) nama = nama.replace(/(\.[^.]*)?$/, (ext) => ` (${k})${ext}`);
+      dipakai.add(nama.toLowerCase());
+      folder.file(nama, buf);
+      jumlahFile += 1;
+    }
+  }
+  if (!jumlahFile) zip.file('BACA SAYA.txt', 'Belum ada file lampiran jawaban yang dikumpulkan mahasiswa untuk tugas ini.');
+  // File tugas umumnya sudah terkompresi (jpg, pdf, zip) → STORE lebih cepat & hemat CPU.
+  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+  return { buffer, filename: filename.replace(/\.xlsx$/, '-lampiran.zip') };
 };
 
 const templateSoal = () => {
@@ -1704,6 +1895,7 @@ const templateSoal = () => {
     '2. Kolom "Pertanyaan" wajib diisi.',
     '3. Isi minimal 2 pilihan jawaban (Pilihan A & B). Pilihan C–F opsional; kosongkan bila tidak dipakai.',
     '4. Kolom "Jawaban Benar" diisi huruf pilihan yang benar: A, B, C, D, E, atau F (boleh juga angka 1–6).',
+    '   Soal dengan jawaban benar lebih dari satu: tulis semua hurufnya dipisah koma, mis. "A,C". Mahasiswa harus memilih tepat semuanya agar dinilai benar.',
     '5. Kolom "No" hanya penanda urutan; soal diurutkan sesuai urutan baris.',
     '6. Setelah import, soal tampil di form kuis untuk diperiksa — klik Simpan untuk menyimpannya.',
   ].forEach((t, i) => {
@@ -1733,13 +1925,16 @@ const importSoal = async (file) => {
     // Pilihan yang diisi beserta huruf kolom aslinya (huruf dipakai untuk mencocokkan Jawaban Benar).
     const terisi = HURUF.map((h) => ({ h, teks: cellString(data[`Pilihan ${h}`]) })).filter((p) => p.teks);
     const raw = cellString(data['Jawaban Benar']).toUpperCase();
-    const huruf = /^[1-6]$/.test(raw) ? HURUF[Number(raw) - 1] : raw;
+    // Beberapa jawaban benar dipisah koma / titik koma / spasi (mis. "A,C") → soal multi jawaban.
+    const daftarHuruf = [...new Set(raw.split(/[\s,;]+/).filter(Boolean).map((x) => (/^[1-6]$/.test(x) ? HURUF[Number(x) - 1] : x)))];
     if (!pertanyaan) return errors.push({ row: rowNumber, message: 'Pertanyaan kosong' });
     if (terisi.length < 2) return errors.push({ row: rowNumber, message: 'Minimal 2 pilihan jawaban' });
-    if (!huruf) return errors.push({ row: rowNumber, message: 'Jawaban Benar kosong' });
-    const jawabanBenar = terisi.findIndex((p) => p.h === huruf);
-    if (jawabanBenar < 0) return errors.push({ row: rowNumber, message: `Jawaban Benar "${raw}" tidak cocok dengan pilihan yang diisi` });
-    soal.push({ pertanyaan, pilihan: terisi.map((p) => p.teks), jawabanBenar });
+    if (!daftarHuruf.length) return errors.push({ row: rowNumber, message: 'Jawaban Benar kosong' });
+    const indeks = daftarHuruf.map((h) => terisi.findIndex((p) => p.h === h));
+    if (indeks.some((i) => i < 0)) return errors.push({ row: rowNumber, message: `Jawaban Benar "${raw}" tidak cocok dengan pilihan yang diisi` });
+    const list = indeks.sort((a, b) => a - b);
+    const multiJawaban = list.length > 1;
+    soal.push({ pertanyaan, pilihan: terisi.map((p) => p.teks), jawabanBenar: list[0], multiJawaban, jawabanBenarList: multiJawaban ? list : null });
     return null;
   });
   return { soal, errors, totalBaris: rows.length };
@@ -1760,6 +1955,7 @@ module.exports = {
   templateSoal,
   importSoal,
   listKelasDosen,
+  riwayatKelasDosen,
   listKontenDosen,
   laporanKelas,
   ringkasanDosen,
@@ -1784,6 +1980,7 @@ module.exports = {
   laporanTugasKelas,
   sumberNilaiKelas,
   exportLaporanTugas,
+  exportLaporanTugasZip,
   riwayatBelajar,
   getKontenMahasiswa,
   kirimJawaban,

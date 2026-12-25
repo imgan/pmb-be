@@ -24,7 +24,8 @@ const listStaff = async (query) => {
     where,
     include: [{ model: Role, as: 'role', attributes: ['id', 'code', 'name'] }],
     attributes: ['id', 'name', 'username', 'email', 'kodeProdi', 'isActive', 'lastLoginAt'],
-    order: [['name', 'ASC']],
+    // Login terbaru di atas; belum pernah login (NULL) di bawah.
+    order: [['lastLoginAt', 'DESC'], ['name', 'ASC']],
     limit,
     offset,
   });
@@ -38,7 +39,7 @@ const listDosen = async (query) => {
   const { rows, count } = await Dosen.findAndCountAll({
     where,
     attributes: ['id', 'nik', 'nidn', 'namaLengkap', 'gelar', 'email', 'isActive', 'lastLoginAt'],
-    order: [['namaLengkap', 'ASC']],
+    order: [['lastLoginAt', 'DESC'], ['namaLengkap', 'ASC']],
     limit,
     offset,
   });
@@ -53,7 +54,7 @@ const listMahasiswa = async (query) => {
     where,
     include: [{ model: Jurusan, as: 'jurusan', attributes: ['id', 'namaJurusan'] }],
     attributes: ['id', 'nim', 'namaLengkap', 'email', 'tahunMasuk', 'isActive', 'lastLoginAt'],
-    order: [['nim', 'ASC']],
+    order: [['lastLoginAt', 'DESC'], ['nim', 'ASC']],
     limit,
     offset,
   });
@@ -62,7 +63,7 @@ const listMahasiswa = async (query) => {
 
 const impersonateStaff = async (id, admin) => {
   if (Number(id) === admin.id) throw new ApiError(400, 'Tidak bisa impersonasi akun sendiri');
-  const user = await User.scope('withPhoto').findByPk(id, { include: [{ model: Role, as: 'role' }] });
+  const user = await User.scope(['defaultScope', 'withPhoto']).findByPk(id, { include: [{ model: Role, as: 'role' }] });
   if (!user) throw new ApiError(404, 'Akun staff tidak ditemukan');
   if (!user.isActive) throw new ApiError(400, 'Akun staff tidak aktif');
 

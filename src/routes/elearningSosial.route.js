@@ -37,11 +37,12 @@ jelajahMahasiswa.get('/:id', detailJelajah((req) => ({ mahasiswaId: req.mahasisw
 jelajahMahasiswa.get('/:id/berkas/:berkasId', berkasJelajah((req) => ({ mahasiswaId: req.mahasiswa.id })));
 
 // ---- Obrolan (mahasiswa & dosen) ----
-const lawanSchema = Joi.object({ tipe: Joi.string().valid('M', 'D').required(), id: Joi.number().integer().required() });
+const lawanSchema = Joi.object({ tipe: Joi.string().valid('M', 'D', 'A').required(), id: Joi.number().integer().required() });
 const pesanSchema = Joi.object({
   isi: Joi.string().trim().max(2000).allow('', null),
   lampiran: Joi.string().allow('', null),
   lampiranNama: Joi.string().trim().max(255).allow('', null),
+  balasId: Joi.number().integer().positive().allow(null),
 }).or('isi', 'lampiran');
 
 /** Router obrolan untuk satu portal; pihakOf(req) = { tipe: 'M' | 'D', id, tahunAjaranId? }. */
@@ -51,6 +52,10 @@ const routerObrolan = (auth, pihakOf) => {
   r.get('/', catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Obrolan fetched', data: await obrolan.listObrolan(pihakOf(req)) })));
   r.get('/belum-dibaca', catchAsync(async (req, res) => sendResponse(res, 200, { message: 'OK', data: await obrolan.totalBelumDibaca(pihakOf(req)) })));
   r.get('/kontak', catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Kontak fetched', data: await obrolan.kontak(pihakOf(req)) })));
+  // Foto profil (thumbnail) untuk avatar: ?kunci=M12,D3
+  r.get('/foto', catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Foto fetched', data: await obrolan.fotoProfil(pihakOf(req), req.query.kunci ?? '') })));
+  // Badge medali mahasiswa (samping nama pengirim): ?kunci=M12,M15
+  r.get('/medali', catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Medali fetched', data: await obrolan.medaliProfil(pihakOf(req), req.query.kunci ?? '') })));
   r.post(
     '/pribadi',
     validate(lawanSchema),

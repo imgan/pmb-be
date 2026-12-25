@@ -12,7 +12,7 @@ const { jadwalIdsForProdi } = require('../utils/prodiJadwal');
  * pengampu (portal Dosen) hanya mengisi Status, Sifat & Tanggal Ujian per jenis ujian.
  */
 
-const SIFAT_UJIAN = ['Essay', 'Pilihan Ganda', 'Project', 'Praktik', 'Lisan', 'Take Home'];
+const SIFAT_UJIAN = ['Essay', 'Pilihan Ganda', 'Essay & Pilihan Ganda', 'Project', 'Praktik', 'Lisan', 'Take Home'];
 const dosenAttrs = ['id', 'nidn', 'namaLengkap', 'gelar'];
 const namaDosen = (d) => (d ? [d.namaLengkap, d.gelar].filter(Boolean).join(', ') : null);
 
@@ -46,7 +46,10 @@ const toRow = (j, ujian) => ({
   semester: j.semester,
   nidnDosen: j.dosenKordinator?.nidn ?? null,
   dosen: namaDosen(j.dosenKordinator),
-  ruangan: j.ruangan,
+  // Ruangan ujian bila diisi Prodi/BAAK; bila kosong ikut ruangan kuliah.
+  ruangan: ujian?.ruangan || j.ruangan,
+  ruanganKuliah: j.ruangan,
+  ruanganUjian: ujian?.ruangan ?? null,
   jamKe: j.jam,
   // Rencana pengawas = dosen kelas (kordinator + pengampu).
   pengawas: [j.dosenKordinator, ...(j.dosenPengampu ?? [])]
@@ -106,6 +109,8 @@ const simpanJadwalUjian = async (jadwalKuliahId, payload, ids, pengisi) => {
     status: payload.status || null,
     sifat: payload.sifat || null,
     tanggal: payload.tanggal || null,
+    // Ruangan hanya boleh diubah staff (Prodi / BAAK), tidak dari portal dosen.
+    ...(pengisi.userId && payload.ruangan !== undefined ? { ruangan: String(payload.ruangan ?? '').trim() || null } : {}),
     updatedBy: pengisi.userId ?? null,
     updatedByDosenId: pengisi.dosenId ?? null,
   };

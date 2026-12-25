@@ -20,6 +20,9 @@ module.exports = (sequelize, DataTypes) => {
       minBayarKrs: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0, get: decimalGetter('minBayarKrs') },
       utsAktif: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       minBayarUts: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0, get: decimalGetter('minBayarUts') },
+      // UAS (cetak kartu UAS): persen tagihan semester yang sudah dibayar, kesepakatan 100%.
+      uasAktif: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      minBayarUas: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 100, get: decimalGetter('minBayarUas') },
       nilaiAktif: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       minBayarNilai: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0, get: decimalGetter('minBayarNilai') },
       createdBy: { type: DataTypes.INTEGER, allowNull: true },

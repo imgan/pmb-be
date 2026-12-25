@@ -465,6 +465,7 @@ const createPembayaran = async (payload, actorId) => {
         noBukti: payload.noBukti,
         nominal: payload.nominal,
         kodeBank: payload.kodeBank || null,
+        akunKasId: payload.akunKasId || null,
         keterangan: payload.keterangan || null,
         createdBy: actorId,
         updatedBy: actorId,

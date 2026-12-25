@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { PendaftarSidang, NilaiSidang, JadwalSidang, Mahasiswa } = require('../models');
+const { sequelize, PendaftarSidang, NilaiSidang, JadwalSidang, Mahasiswa, Yudisium } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { gradeFor } = require('../utils/gradeScale');
 
@@ -82,10 +82,63 @@ const saveForDosen = async (dosenId, pendaftarSidangId, { peran, nilai }) => {
   }
 
   const values = { dosenId, nilai, grade: gradeFor(nilai) };
-  const existing = await NilaiSidang.findOne({ where: { pendaftarSidangId, peran } });
-  if (existing) await existing.update(values);
-  else await NilaiSidang.create({ pendaftarSidangId, peran, ...values });
-  return { pendaftarSidangId: Number(pendaftarSidangId), peran, nilai, grade: values.grade };
+  const yudisium = await sequelize.transaction(async (transaction) => {
+    const existing = await NilaiSidang.findOne({ where: { pendaftarSidangId, peran }, transaction });
+    if (existing) await existing.update(values, { transaction });
+    else await NilaiSidang.create({ pendaftarSidangId, peran, ...values }, { transaction });
+    return sinkronYudisium(pendaftar, transaction);
+  });
+  return { pendaftarSidangId: Number(pendaftarSidangId), peran, nilai, grade: values.grade, yudisium };
+};
+
+/** Nilai akhir sidang minimal untuk dinyatakan lulus sidang (grade C ke atas; D/E tidak lulus). */
+const NILAI_MIN_LULUS_SIDANG = 55;
+
+/**
+ * Yudisium otomatis dari hasil sidang — dijalankan setiap kali nilai sidang disimpan:
+ *  - Nilai akhir lengkap & >= 55 dan mahasiswa belum punya yudisium → dibuatkan yudisium
+ *    (tanggal yudisium = tanggal sidang, judul & pembimbing dari pendaftaran sidang). No. SK, PIN
+ *    dsb tetap dilengkapi BAAK/Prodi di menu Yudisium.
+ *  - Yudisium otomatis dari sidang ini yang masih ada → judul & pembimbing diselaraskan.
+ *  - Nilai dikoreksi jadi < 55 → yudisium otomatis dari sidang ini ditarik, selama No. SK belum diisi
+ *    (sudah ber-SK = sudah resmi, diurus manual).
+ *  - Yudisium yang dibuat manual (pendaftarSidangId kosong) tidak pernah disentuh.
+ * Return: 'DIBUAT' | 'DIPERBARUI' | 'DITARIK' | null (tidak ada perubahan).
+ */
+const sinkronYudisium = async (pendaftar, transaction) => {
+  const nilaiList = await NilaiSidang.findAll({ where: { pendaftarSidangId: pendaftar.id }, transaction });
+  const akhir = hitungNilaiAkhir(pendaftar, nilaiList);
+  if (!akhir) return null; // belum semua dosen menilai
+  const lulus = akhir.nilai >= NILAI_MIN_LULUS_SIDANG;
+  const existing = await Yudisium.findOne({ where: { mahasiswaId: pendaftar.mahasiswaId }, transaction });
+  const dariSidangIni = existing && existing.pendaftarSidangId === pendaftar.id;
+
+  if (lulus && !existing) {
+    await Yudisium.create(
+      {
+        mahasiswaId: pendaftar.mahasiswaId,
+        pendaftarSidangId: pendaftar.id,
+        judul: pendaftar.judul,
+        pembimbing1Id: pendaftar.pembimbing1Id,
+        pembimbing2Id: pendaftar.pembimbing2Id,
+        tanggalYudisium: pendaftar.jadwalSidang?.tanggal ?? new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }),
+      },
+      { transaction }
+    );
+    return 'DIBUAT';
+  }
+  if (lulus && dariSidangIni) {
+    await existing.update(
+      { judul: pendaftar.judul, pembimbing1Id: pendaftar.pembimbing1Id, pembimbing2Id: pendaftar.pembimbing2Id },
+      { transaction }
+    );
+    return 'DIPERBARUI';
+  }
+  if (!lulus && dariSidangIni && !existing.noSk) {
+    await existing.destroy({ transaction });
+    return 'DITARIK';
+  }
+  return null;
 };
 
 /** Nilai per peran (urut PERAN_LIST) + nilai akhir, untuk Rekapitulasi Nilai Sidang. */
@@ -101,4 +154,28 @@ const getRekap = async (pendaftar) => {
   };
 };
 
-module.exports = { PERAN_LIST, dosenIdByPeran, includeJadwal, listForDosen, saveForDosen, getRekap };
+/**
+ * Sekali jalan untuk data lama: proses semua pendaftar sidang yang nilainya sudah lengkap (dipakai oleh
+ * scripts/sinkron-yudisium-dari-sidang.js). Aman diulang — yang sudah punya yudisium hanya diselaraskan.
+ */
+const sinkronSemuaYudisium = async () => {
+  const pendaftarList = await PendaftarSidang.findAll({ include: [includeJadwal], order: [['id', 'ASC']] });
+  const hasil = { DIBUAT: 0, DIPERBARUI: 0, DITARIK: 0 };
+  for (const p of pendaftarList) {
+    const r = await sequelize.transaction((transaction) => sinkronYudisium(p, transaction));
+    if (r) hasil[r] += 1;
+  }
+  return { totalPendaftar: pendaftarList.length, ...hasil };
+};
+
+module.exports = {
+  PERAN_LIST,
+  NILAI_MIN_LULUS_SIDANG,
+  dosenIdByPeran,
+  includeJadwal,
+  listForDosen,
+  saveForDosen,
+  getRekap,
+  sinkronYudisium,
+  sinkronSemuaYudisium,
+};

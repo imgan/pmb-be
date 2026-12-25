@@ -11,6 +11,8 @@ module.exports = (sequelize, DataTypes) => {
       judul: { type: DataTypes.TEXT, allowNull: true },
       pembimbing1Id: { type: DataTypes.INTEGER, allowNull: true },
       pembimbing2Id: { type: DataTypes.INTEGER, allowNull: true },
+      // Terisi = dibuat otomatis dari hasil sidang (lulus bila nilai akhir sidang >= 55 / C).
+      pendaftarSidangId: { type: DataTypes.INTEGER, allowNull: true },
       createdBy: { type: DataTypes.INTEGER, allowNull: true },
       updatedBy: { type: DataTypes.INTEGER, allowNull: true },
     },

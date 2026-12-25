@@ -112,7 +112,7 @@ const SQL_KONTEN_MHS = `c.is_published = 1
 const JENIS = { MATERI: 'materi', VIDEO: 'video', KUIS: 'kuis', TUGAS: 'tugas' };
 
 const untukMahasiswa = async (p) => {
-  const [chat, konten, balasan, nilai] = await Promise.all([
+  const [chat, konten, balasan, nilai, medali] = await Promise.all([
     notifChat(p, '/mahasiswa'),
     q(
       `SELECT c.id, c.jenis, c.judul, c.tenggat, c.created_at AS waktu, c.jadwal_kuliah_id AS jadwalId, j.nama_mata_kuliah AS mk, ${NAMA_DOSEN} AS dosen
@@ -142,6 +142,14 @@ const untukMahasiswa = async (p) => {
         ORDER BY tj.dinilai_at DESC LIMIT ${MAKS}`,
       { mhs: p.id }
     ),
+    // Medali baru / naik tingkat (sistem medali & badge).
+    q(
+      `SELECT mm.id, mm.tingkat, mm.semester, mm.tanggal_perolehan AS waktu, d.nama, t.nama AS namaTingkat
+         FROM medali_mahasiswa mm JOIN medali d ON d.id = mm.medali_id AND d.is_active = 1 LEFT JOIN medali_tingkat t ON t.kode = mm.tingkat
+        WHERE mm.mahasiswa_id = :mhs AND mm.dicabut_at IS NULL AND mm.tanggal_perolehan >= NOW() - INTERVAL ${HARI} DAY
+        ORDER BY mm.tanggal_perolehan DESC LIMIT ${MAKS}`,
+      { mhs: p.id }
+    ).catch(() => []),
   ]);
   const tautanKonten = (r) => `/mahasiswa/e-learning/kelas/${r.jadwalId}?konten=${r.kontenId ?? r.id}`;
   return [
@@ -170,6 +178,14 @@ const untukMahasiswa = async (p) => {
       isi: `${potong(r.judul, 60)} · ${r.mk}`,
       waktu: r.waktu,
       tautan: tautanKonten(r),
+    })),
+    ...medali.map((r) => ({
+      kunci: `medali-${r.id}`,
+      tipe: 'MEDALI',
+      judul: `Selamat! Kamu mendapat medali ${r.nama} (${r.namaTingkat ?? r.tingkat})`,
+      isi: Number(r.semester) ? `Semester ${r.semester}` : 'Lihat semua medalimu di E-learning',
+      waktu: r.waktu,
+      tautan: '/mahasiswa/e-learning?medali=1',
     })),
   ];
 };

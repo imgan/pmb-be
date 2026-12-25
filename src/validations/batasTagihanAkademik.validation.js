@@ -6,6 +6,8 @@ const updateBatasTagihanAkademik = Joi.object({
   minBayarKrs: Joi.number().min(0).max(100),
   utsAktif: Joi.boolean(),
   minBayarUts: Joi.number().min(0).max(100),
+  uasAktif: Joi.boolean(),
+  minBayarUas: Joi.number().min(0).max(100),
   nilaiAktif: Joi.boolean(),
   minBayarNilai: Joi.number().min(0).max(100),
 }).min(1);

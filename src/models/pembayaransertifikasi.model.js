@@ -1,3 +1,5 @@
+const { isiKodeBankDariAkun } = require('../utils/akunKasBank');
+
 module.exports = (sequelize, DataTypes) => {
   const PembayaranSertifikasi = sequelize.define(
     'PembayaranSertifikasi',
@@ -20,6 +22,8 @@ module.exports = (sequelize, DataTypes) => {
         },
       },
       kodeBank: { type: DataTypes.STRING(30), allowNull: true },
+      // Akun COA kas/bank Finance (fin_akun.id) tempat uang masuk; kodeBank diisi otomatis dari nama akun.
+      akunKasId: { type: DataTypes.INTEGER, allowNull: true },
       keterangan: { type: DataTypes.STRING(150), allowNull: true },
       statusSertifikasi: {
         type: DataTypes.ENUM('MENUNGGU', 'LULUS', 'TIDAK_LULUS'),
@@ -33,6 +37,7 @@ module.exports = (sequelize, DataTypes) => {
     {
       tableName: 'pembayaran_sertifikasi',
       underscored: true,
+      hooks: { beforeSave: isiKodeBankDariAkun },
       timestamps: true,
     }
   );

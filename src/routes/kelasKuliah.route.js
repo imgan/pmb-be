@@ -8,6 +8,8 @@ const validate = require('../middlewares/validate.middleware');
 const { bobotObe } = require('../validations/dosenKelas.validation');
 const { simpanJadwalUjian } = require('../validations/jadwalUjian.validation');
 const menuService = require('../services/kelasKuliahMenu.service');
+const kontrakService = require('../services/kontrakKuliah.service');
+const kontrakController = require('../controllers/kontrakKuliah.controller');
 const MENU = require('../constants/menuCodes');
 const ACTION = require('../constants/actions');
 
@@ -133,6 +135,18 @@ router.get(
   '/:id/rekap-kuesioner',
   authorize(CODE, ACTION.READ),
   catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Rekap kuesioner fetched', data: await menuService.rekapKuesioner(await cekKelas(req)) }))
+);
+
+// Kontrak kuliah kelas (diunggah dosen pengampu): prodi hanya melihat.
+router.get(
+  '/:id/kontrak',
+  authorize(CODE, ACTION.READ),
+  catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Kontrak kuliah fetched', data: await kontrakService.getKontrakKelas(await cekKelas(req)) }))
+);
+router.get(
+  '/:id/kontrak/file',
+  authorize(CODE, ACTION.READ),
+  catchAsync(async (req, res) => kontrakController.kirimFile(res, await kontrakService.bacaFile(await cekKelas(req))))
 );
 
 module.exports = router;

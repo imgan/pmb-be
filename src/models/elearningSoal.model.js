@@ -23,7 +23,28 @@ module.exports = (sequelize, DataTypes) => {
           this.setDataValue('pilihan', JSON.stringify(Array.isArray(v) ? v : []));
         },
       },
+      // Soal satu jawaban: indeks jawaban benar. Soal multi: indeks jawaban benar pertama (kunci lengkap di jawabanBenarList).
       jawabanBenar: { type: DataTypes.INTEGER, allowNull: false },
+      // true = mahasiswa memilih semua jawaban benar (checkbox); dinilai benar hanya bila pilihannya tepat sama dengan kunci.
+      multiJawaban: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      // Kunci soal multi: array indeks pilihan yang benar, terurut (JSON). null untuk soal satu jawaban.
+      jawabanBenarList: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        get() {
+          const raw = this.getDataValue('jawabanBenarList');
+          if (!raw) return null;
+          try {
+            const v = JSON.parse(raw);
+            return Array.isArray(v) ? v : null;
+          } catch {
+            return null;
+          }
+        },
+        set(v) {
+          this.setDataValue('jawabanBenarList', Array.isArray(v) && v.length ? JSON.stringify(v) : null);
+        },
+      },
     },
     { tableName: 'elearning_soal', underscored: true, timestamps: true }
   );

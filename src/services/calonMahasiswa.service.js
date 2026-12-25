@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { sequelize, CalonMahasiswa, Gelombang, Peserta, PesertaBiodata, SumberInformasi, GolonganKelas, Beasiswa, Jurusan, UkuranAlmamater } = require('../models');
+const { sequelize, CalonMahasiswa, Gelombang, Peserta, PesertaBiodata, SumberInformasi, GolonganKelas, Beasiswa, Jurusan, UkuranAlmamater, Mahasiswa } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { getPagination, getPagingMeta } = require('../utils/pagination');
 const { resolveOrder } = require('../utils/sorting');
@@ -165,9 +165,24 @@ const updateCalonMahasiswa = async (id, payload, actorId) => {
   return getCalonMahasiswaById(id);
 };
 
+/**
+ * Hapus satu pintu: baris menu Peserta beserta akun pendaftarnya (biodata, dokumen & tes ujian ikut terhapus lewat
+ * cascade), supaya Dashboard/Reporting tidak lagi menghitung akunnya dan baris tidak dibuat ulang saat akun login.
+ * Ditolak bila akun sudah menjadi mahasiswa (punya NIM).
+ */
 const deleteCalonMahasiswa = async (id) => {
   const calonMahasiswa = await getCalonMahasiswaByIdRaw(id);
-  await calonMahasiswa.destroy();
+  if (calonMahasiswa.pesertaId) await assertAkunBolehDihapus(calonMahasiswa.pesertaId);
+  await sequelize.transaction(async (transaction) => {
+    await calonMahasiswa.destroy({ transaction });
+    if (calonMahasiswa.pesertaId) await Peserta.destroy({ where: { id: calonMahasiswa.pesertaId }, transaction });
+  });
+};
+
+/** Akun pendaftar yang sudah dibuatkan data mahasiswa (NIM) tidak boleh dihapus. */
+const assertAkunBolehDihapus = async (pesertaId) => {
+  const mahasiswa = await Mahasiswa.findOne({ where: { pesertaId }, attributes: ['nim'] });
+  if (mahasiswa) throw new ApiError(400, `Peserta ini sudah menjadi mahasiswa (NIM ${mahasiswa.nim}), jadi tidak bisa dihapus.`);
 };
 
 /**
@@ -400,6 +415,7 @@ module.exports = {
   saveDataPmbPeserta,
   saveSumberInformasiPeserta,
   pastikanBarisPeserta,
+  assertAkunBolehDihapus,
   selaraskanDariAkun,
   getStats,
   listPublicCalonMahasiswa,

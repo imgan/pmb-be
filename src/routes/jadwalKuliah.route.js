@@ -75,6 +75,7 @@ router.post(
  *         description: List of kelas
  */
 router.get('/kelas-options', authorize(READ_CODES, ACTION.READ), jadwalKuliahController.kelasOptions);
+router.get('/kelas-options-detail', authorize(READ_CODES, ACTION.READ), jadwalKuliahController.kelasOptionsDetail);
 // Pilihan ruangan form jadwal = Master Ruangan (Modul Admin).
 router.get('/ruangan-options', authorize(READ_CODES, ACTION.READ), jadwalKuliahController.ruanganOptions);
 // Pilihan mata kuliah form jadwal = Matakuliah Aktif pada tahun akademik terpilih.

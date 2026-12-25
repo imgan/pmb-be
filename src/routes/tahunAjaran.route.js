@@ -3,7 +3,7 @@ const tahunAjaranController = require('../controllers/tahunAjaran.controller');
 const authenticate = require('../middlewares/auth.middleware');
 const authorize = require('../middlewares/permission.middleware');
 const validate = require('../middlewares/validate.middleware');
-const { createTahunAjaran, updateTahunAjaran } = require('../validations/tahunAjaran.validation');
+const { createTahunAjaran, updateTahunAjaran, tindakLanjutMasaStudi } = require('../validations/tahunAjaran.validation');
 const MENU = require('../constants/menuCodes');
 const ACTION = require('../constants/actions');
 
@@ -120,5 +120,13 @@ router.delete('/:id', authorize(MENU.TAHUN_AJARAN_MANAGEMENT, ACTION.DELETE), ta
  *         description: Tahun ajaran not found
  */
 router.post('/:id/aktifkan', authorize(MENU.TAHUN_AJARAN_MANAGEMENT, ACTION.UPDATE), tahunAjaranController.activate);
+
+// Luluskan / non-aktifkan (HABIS_MASA_STUDI) mahasiswa yang melebihi masa studi, dari modal hasil aktivasi.
+router.post(
+  '/tindak-lanjut-masa-studi',
+  authorize(MENU.TAHUN_AJARAN_MANAGEMENT, ACTION.UPDATE),
+  validate(tindakLanjutMasaStudi),
+  tahunAjaranController.tindakLanjutMasaStudi
+);
 
 module.exports = router;

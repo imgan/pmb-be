@@ -1,3 +1,5 @@
+const { isiKodeBankDariAkun } = require('../utils/akunKasBank');
+
 module.exports = (sequelize, DataTypes) => {
   const PerpanjanganTaSkripsi = sequelize.define(
     'PerpanjanganTaSkripsi',
@@ -17,6 +19,8 @@ module.exports = (sequelize, DataTypes) => {
         },
       },
       kodeBank: { type: DataTypes.STRING(30), allowNull: true },
+      // Akun COA kas/bank Finance (fin_akun.id) tempat uang masuk; kodeBank diisi otomatis dari nama akun.
+      akunKasId: { type: DataTypes.INTEGER, allowNull: true },
       keterangan: { type: DataTypes.STRING(150), allowNull: true },
       createdBy: { type: DataTypes.INTEGER, allowNull: true },
       updatedBy: { type: DataTypes.INTEGER, allowNull: true },
@@ -24,6 +28,7 @@ module.exports = (sequelize, DataTypes) => {
     {
       tableName: 'perpanjangan_ta_skripsi',
       underscored: true,
+      hooks: { beforeSave: isiKodeBankDariAkun },
       timestamps: true,
     }
   );

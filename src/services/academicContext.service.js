@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Jurusan, TahunAjaran } = require('../models');
+const { Jurusan, TahunAjaran, Karyawan } = require('../models');
 const ApiError = require('../utils/ApiError');
 const { formatTahunAjaran } = require('../utils/tahunAjaran');
 
@@ -59,6 +59,13 @@ const resolveLoginContext = async (user, { tahunAjaranId, module, kodeProdi }) =
   if (tahunAjaranId) {
     tahunAkademik = (await listTahunAkademik()).find((t) => t.id === Number(tahunAjaranId)) ?? null;
     if (!tahunAkademik) throw new ApiError(400, 'Tahun akademik tidak ditemukan');
+  }
+
+  // Modul Finance: hanya akun staf milik karyawan aktif (username = NIP di tabel karyawan); Superadmin tetap boleh.
+  if (module === 'finance' && user.role?.code !== 'SUPERADMIN') {
+    const karyawan = await Karyawan.findOne({ where: { nip: user.username, isDelete: false } });
+    if (!karyawan) throw new ApiError(403, 'Modul Finance hanya untuk karyawan. Akun ini tidak terdaftar di data karyawan (username harus NIP).');
+    if (!karyawan.isActive) throw new ApiError(403, 'Data karyawan untuk akun ini tidak aktif');
   }
 
   let prodi = null;

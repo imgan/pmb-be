@@ -145,6 +145,24 @@ const getKelasOptions = async () => {
   return rows.map((row) => row.kelas);
 };
 
+// Seperti getKelasOptions, tapi tiap kelas disertai prodi & jumlah mata kuliah supaya
+// label filter informatif (mis. "F26 — D3 Farmasi · 8 MK") — bukan hanya kode "F26".
+const getKelasOptionsDetail = async () => {
+  const rows = await sequelize.query(
+    `SELECT jk.kelas AS kelas,
+            GROUP_CONCAT(DISTINCT j.nama_jurusan ORDER BY j.nama_jurusan SEPARATOR ' / ') AS prodi,
+            COUNT(DISTINCT jk.mata_kuliah_id) AS jumlah_mk
+       FROM jadwal_kuliah jk
+       LEFT JOIN mata_kuliah mk ON mk.id = jk.mata_kuliah_id
+       LEFT JOIN kurikulum k ON k.id = mk.kurikulum_id
+       LEFT JOIN jurusan j ON j.id = k.jurusan_id
+      GROUP BY jk.kelas
+      ORDER BY jk.kelas ASC`,
+    { type: sequelize.QueryTypes.SELECT }
+  );
+  return rows.map((r) => ({ kelas: r.kelas, prodi: r.prodi || null, jumlahMk: Number(r.jumlah_mk) || 0 }));
+};
+
 const getJadwalKuliahById = async (id) => {
   const jadwal = await JadwalKuliah.findByPk(id, { include: includeRelations });
   if (!jadwal) throw new ApiError(404, 'Jadwal kuliah not found');
@@ -432,6 +450,7 @@ const importJadwalKuliah = async (fileBase64, actorId) => {
 module.exports = {
   listJadwalKuliah,
   getKelasOptions,
+  getKelasOptionsDetail,
   getJadwalKuliahById,
   createJadwalKuliah,
   updateJadwalKuliah,

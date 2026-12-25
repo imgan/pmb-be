@@ -8,8 +8,8 @@ const MENU = require('../constants/menuCodes');
 const ACTION = require('../constants/actions');
 
 router.use(authenticate);
-// Dikelola dari BAAK → Pengumuman dan LMS → Pengumuman (data yang sama, tampil di portal & e-learning).
-const KODE_MENU = [MENU.BAAK_PENGUMUMAN_MANAGEMENT, MENU.LMS_PENGUMUMAN_MANAGEMENT];
+// Dikelola dari BAAK → Pengumuman (tampil di halaman Pengumuman portal mahasiswa & dosen).
+const KODE_MENU = [MENU.BAAK_PENGUMUMAN_MANAGEMENT];
 
 /**
  * @swagger

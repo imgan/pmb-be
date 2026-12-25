@@ -7,3 +7,9 @@ npm-debug.log
 # Data pribadi karyawan & skrip impor data live: hanya disimpan lokal
 src/seeders/20260929090001-seed-karyawan-poltek-dan-akun.js
 scripts/
+
+# APK hasil build aplikasi mobile (besar; diunggah terpisah ke server)
+public/download/*.apk
+
+# Arsip proyek berisi .env & data lokal — jangan di-commit
+*.zip

@@ -10,6 +10,8 @@ module.exports = (sequelize, DataTypes) => {
       jenisSemester: { type: DataTypes.ENUM('GANJIL', 'GENAP'), allowNull: false, defaultValue: 'GANJIL' },
       isActive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
       isDelete: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      // Terisi saat periode ini pertama kali diaktifkan & counter cuti sudah ditambah; aktivasi ulang tidak menambah lagi.
+      cutiDiprosesAt: { type: DataTypes.DATE, allowNull: true },
       createdBy: { type: DataTypes.INTEGER, allowNull: true },
       updatedBy: { type: DataTypes.INTEGER, allowNull: true },
     },

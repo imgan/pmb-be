@@ -9,6 +9,8 @@ module.exports = (sequelize, DataTypes) => {
       status: { type: DataTypes.ENUM('ONLINE', 'OFFLINE'), allowNull: true },
       sifat: { type: DataTypes.STRING(30), allowNull: true },
       tanggal: { type: DataTypes.DATEONLY, allowNull: true },
+      // Ruangan ujian (boleh beda dari ruangan kuliah); kosong = ruangan jadwal kuliah.
+      ruangan: { type: DataTypes.STRING(100), allowNull: true },
       updatedBy: { type: DataTypes.INTEGER, allowNull: true },
       updatedByDosenId: { type: DataTypes.INTEGER, allowNull: true },
     },

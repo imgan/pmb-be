@@ -73,6 +73,26 @@ router.get('/kampus', publicController.kampus);
 
 /**
  * @swagger
+ * /public/tahun-ajaran-aktif:
+ *   get:
+ *     summary: Tahun ajaran aktif (nama & semester saja) — untuk halaman login aplikasi mahasiswa
+ *     tags: [Public]
+ *     responses:
+ *       200:
+ *         description: Tahun ajaran aktif atau null
+ */
+router.get('/tahun-ajaran-aktif', async (req, res, next) => {
+  try {
+    const { TahunAjaran } = require('../models');
+    const ta = await TahunAjaran.findOne({ where: { isActive: true }, order: [['id', 'DESC']], attributes: ['nama', 'jenisSemester'] });
+    res.json({ success: true, message: 'Tahun ajaran aktif', data: ta ? { nama: ta.nama, jenisSemester: ta.jenisSemester } : null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * @swagger
  * /public/beasiswa:
  *   get:
  *     summary: List active beasiswa pages (publik, untuk dropdown menu & footer)

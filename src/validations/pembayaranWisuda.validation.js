@@ -7,6 +7,7 @@ const createPembayaranWisuda = Joi.object({
   // Tagihan ditentukan server dari hasil generate.
   bayar: Joi.number().positive().required(),
   kodeBank: Joi.string().max(30).allow(null, ''),
+  akunKasId: Joi.number().integer().positive().allow(null),
 });
 
 const generateTagihanWisuda = Joi.object({

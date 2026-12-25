@@ -46,6 +46,8 @@ router.use(authenticate);
  *               minBayarKrs: { type: number, description: "Minimal persen sudah dibayar (0-100)" }
  *               utsAktif: { type: boolean }
  *               minBayarUts: { type: number, description: "Minimal persen sudah dibayar (0-100)" }
+ *               uasAktif: { type: boolean }
+ *               minBayarUas: { type: number, description: "Minimal persen sudah dibayar (0-100), default 100" }
  *               nilaiAktif: { type: boolean }
  *               minBayarNilai: { type: number, description: "Minimal persen sudah dibayar (0-100)" }
  *     responses:

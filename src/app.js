@@ -26,6 +26,10 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.get('/api-docs.json', (req, res) => res.json(swaggerSpec));
 
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
+
+// Unduhan aplikasi mobile (APK SMART Mahasiswa) — file di public/download, sekaligus menghitung unduhan.
+// Mis. /download/smart-mahasiswa-arm64.apk & /download/smart-mahasiswa-universal.apk
+app.use('/download', require('./routes/unduhanApk.route').publik);
 // Halaman utama domain backend: info singkat (sebelumnya "Route / not found").
 app.get('/', (req, res) => res.json({ success: true, message: 'SMART API - Sistem Manajemen Akademik Terintegrasi', status: 'ok', api: '/api', docs: '/api-docs' }));
 

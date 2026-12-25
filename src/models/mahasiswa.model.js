@@ -54,6 +54,13 @@ module.exports = (sequelize, DataTypes) => {
       alasanKeluar: { type: DataTypes.TEXT, allowNull: true },
       password: { type: DataTypes.STRING(255), allowNull: true },
       lastLoginAt: { type: DataTypes.DATE, allowNull: true },
+      // Perangkat login terakhir ('web' / 'mobile') & waktu login terakhir dari aplikasi mobile
+      // (mobileLoginAt != null = mahasiswa pernah/aktif memakai aplikasi).
+      lastLoginPerangkat: { type: DataTypes.STRING(10), allowNull: true },
+      mobileLoginAt: { type: DataTypes.DATE, allowNull: true },
+      // IP & jenis perangkat login terakhir (mis. "Samsung SM-G991B · Android 14 · App 1.0.0").
+      lastLoginIp: { type: DataTypes.STRING(45), allowNull: true },
+      lastLoginDevice: { type: DataTypes.STRING(180), allowNull: true },
       // `photo` (base64) dikecualikan dari defaultScope mengikuti pola user.model.js — dipakai
       // di banyak query lain (mis. list mahasiswa admin) yang tidak perlu blob base64 ikut terbawa.
       photo: { type: DataTypes.TEXT('long'), allowNull: true },

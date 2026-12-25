@@ -9,6 +9,8 @@ const simpanJadwalUjian = Joi.object({
     .pattern(/^\d{4}-\d{2}-\d{2}$/)
     .allow('', null)
     .messages({ 'string.pattern.base': 'Tanggal ujian tidak valid' }),
+  // Ruangan ujian — hanya dipakai dari modul Prodi / BAAK (diabaikan untuk portal dosen).
+  ruangan: Joi.string().trim().max(100).allow('', null),
 });
 
 module.exports = { simpanJadwalUjian };

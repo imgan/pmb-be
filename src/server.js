@@ -5,6 +5,7 @@ require('dotenv').config();
 process.env.TZ = process.env.TZ || 'Asia/Jakarta';
 const app = require('./app');
 const { sequelize } = require('./models');
+const medaliJob = require('./jobs/medali.job');
 
 const PORT = process.env.PORT || 3000;
 
@@ -17,6 +18,8 @@ const start = async () => {
       console.log(`Server running on port ${PORT}`);
       console.log(`Swagger docs available at http://localhost:${PORT}/api-docs`);
     });
+    // Scheduler medali mahasiswa (tarik nilai & perbarui badge tiap 1 jam).
+    medaliJob.start();
   } catch (err) {
     console.error('Unable to start server:', err);
     process.exit(1);

@@ -85,7 +85,64 @@ const deleteKehadiranDosen = async (id, actorId) => {
   await item.update({ isDelete: true, updatedBy: actorId });
 };
 
+/**
+ * Pilihan form Tambah/Ubah Kehadiran Dosen: semua jadwal kuliah (dengan dosen koordinator & pengampu untuk isian
+ * otomatis) dan semua dosen. Endpoint sendiri supaya peran BAAK yang tidak punya akses menu Master Dosen tetap bisa memilih.
+ */
+const getPilihanForm = async () => {
+  const [jadwal, dosen] = await Promise.all([
+    JadwalKuliah.findAll({
+      attributes: ['id', 'kelas', 'kodeMataKuliah', 'namaMataKuliah', 'dosenKordinatorId'],
+      include: [{ model: Dosen.unscoped(), as: 'dosenPengampu', attributes: ['id'], through: { attributes: [] }, required: false }],
+      order: [['kelas', 'ASC'], ['kodeMataKuliah', 'ASC']],
+    }),
+    Dosen.findAll({ attributes: ['id', 'namaLengkap', 'gelar'], order: [['namaLengkap', 'ASC']] }),
+  ]);
+  return {
+    jadwal: jadwal.map((j) => ({
+      id: j.id,
+      kelas: j.kelas,
+      kodeMataKuliah: j.kodeMataKuliah,
+      namaMataKuliah: j.namaMataKuliah,
+      dosenIds: [...new Set([j.dosenKordinatorId, ...(j.dosenPengampu ?? []).map((d) => d.id)].filter(Boolean))],
+    })),
+    dosen: dosen.map((d) => ({ id: d.id, namaLengkap: d.namaLengkap, gelar: d.gelar })),
+  };
+};
+
+/**
+ * Pertemuan yang sudah tercatat untuk satu jadwal kuliah (untuk saran "pertemuan ke" berikutnya dan peringatan duplikat).
+ */
+const listPertemuanJadwal = async (jadwalKuliahId) => {
+  const rows = await KehadiranDosen.findAll({
+    where: { jadwalKuliahId },
+    attributes: ['id', 'pertemuanKe', 'tanggalRealisasi', 'status'],
+    include: [{ model: Dosen, as: 'dosen', attributes: ['id', 'namaLengkap'] }],
+    order: [['tanggalRealisasi', 'ASC'], ['id', 'ASC']],
+  });
+  return rows.map((r) => ({ id: r.id, pertemuanKe: r.pertemuanKe, tanggalRealisasi: r.tanggalRealisasi, status: r.status, dosen: r.dosen?.namaLengkap ?? null }));
+};
+
+/** BAAK: roster & presensi mahasiswa untuk satu data kehadiran dosen (tanpa batasan dosen pemilik jadwal). */
+const realisasiAtauGagal = async (id) => {
+  const realisasi = await KehadiranDosen.findByPk(id);
+  if (!realisasi) throw new ApiError(404, 'Data kehadiran dosen tidak ditemukan');
+  return realisasi;
+};
+const getPresensiBaak = async (id) => {
+  const { rosterPresensi } = require('./dosenPortal.service');
+  return rosterPresensi(await realisasiAtauGagal(id));
+};
+const savePresensiBaak = async (id, items, userId) => {
+  const { simpanPresensi } = require('./dosenPortal.service');
+  return simpanPresensi(await realisasiAtauGagal(id), items, userId);
+};
+
 module.exports = {
+  getPresensiBaak,
+  savePresensiBaak,
+  listPertemuanJadwal,
+  getPilihanForm,
   listKehadiranDosen,
   getStatusSummary,
   getKehadiranDosenById,

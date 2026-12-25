@@ -22,6 +22,11 @@ const kelasOptions = catchAsync(async (req, res) => {
   sendResponse(res, 200, { message: 'Kelas options fetched', data });
 });
 
+const kelasOptionsDetail = catchAsync(async (req, res) => {
+  const data = await jadwalKuliahService.getKelasOptionsDetail();
+  sendResponse(res, 200, { message: 'Kelas options (detail) fetched', data });
+});
+
 const detail = catchAsync(async (req, res) => {
   const data = await jadwalKuliahService.getJadwalKuliahById(req.params.id);
   sendResponse(res, 200, { message: 'Jadwal kuliah fetched', data });
@@ -82,6 +87,7 @@ module.exports = {
   matakuliahOptions,
   list,
   kelasOptions,
+  kelasOptionsDetail,
   detail,
   create,
   update,

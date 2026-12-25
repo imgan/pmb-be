@@ -18,7 +18,8 @@ const ACTION = require('../constants/actions');
  */
 
 router.use(authenticate);
-const CODE = MENU.PRODI_JADWAL_UJIAN_MANAGEMENT;
+// Dipakai modul Prodi (Jadwal Kuliah → Jadwal Ujian) dan BAAK (Jadwal Ujian, semua prodi).
+const CODE = [MENU.PRODI_JADWAL_UJIAN_MANAGEMENT, MENU.BAAK_JADWAL_UJIAN_MANAGEMENT];
 
 /**
  * @swagger

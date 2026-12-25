@@ -2,8 +2,14 @@ const router = require('express').Router();
 const mahasiswaAuthController = require('../controllers/mahasiswaAuth.controller');
 const mahasiswaPortalController = require('../controllers/mahasiswaPortal.controller');
 const authenticateMahasiswa = require('../middlewares/mahasiswaAuth.middleware');
+const catchAsync = require('../utils/catchAsync');
+const sendResponse = require('../utils/ApiResponse');
+const ApiError = require('../utils/ApiError');
+const kartuUjianService = require('../services/kartuUjian.service');
+const { buildKartuUjianPdf } = require('../services/kartuUjianPdf.service');
+const kontrakKuliahController = require('../controllers/kontrakKuliah.controller');
 const validate = require('../middlewares/validate.middleware');
-const { loginMahasiswa, updateProfile, changePassword } = require('../validations/mahasiswaAuth.validation');
+const { loginMahasiswa, resetPassword, updateProfile, changePassword } = require('../validations/mahasiswaAuth.validation');
 const { saveKrsDraft, createSuratRequest, submitEdom } = require('../validations/mahasiswaPortal.validation');
 const { saveBiodataSendiri } = require('../validations/mahasiswaBiodata.validation');
 const { createTiket } = require('../validations/tiketMahasiswa.validation');
@@ -37,6 +43,22 @@ const { ajukanCuti } = require('../validations/pengajuanCuti.validation');
  *         description: NIM/email atau password salah
  */
 router.post('/login', validate(loginMahasiswa), mahasiswaAuthController.login);
+
+/**
+ * @swagger
+ * /mahasiswa-portal/reset-password:
+ *   post:
+ *     summary: Reset password mandiri (NIM + tanggal lahir atau NIK KTP) → password kembali ke NIM
+ *     tags: [MahasiswaPortal]
+ *     responses:
+ *       200:
+ *         description: Password direset ke NIM
+ *       400:
+ *         description: Data verifikasi tidak cocok / belum tercatat
+ *       429:
+ *         description: Terlalu banyak percobaan
+ */
+router.post('/reset-password', validate(resetPassword), mahasiswaAuthController.resetPassword);
 
 router.use(authenticateMahasiswa);
 
@@ -555,6 +577,47 @@ router.get('/ktm/pdf', mahasiswaPortalController.ktmPdf);
 
 /**
  * @swagger
+ * /mahasiswa-portal/kartu-ujian/{jenis}:
+ *   get:
+ *     summary: Data kartu ujian UTS / UAS (mata kuliah KRS disetujui + jadwal ujian) & status boleh cetak (batas pembayaran akademik)
+ *     tags: [MahasiswaPortal]
+ *     security: [{ mahasiswaBearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: jenis, required: true, schema: { type: string, enum: [uts, uas] } }
+ * /mahasiswa-portal/kartu-ujian/{jenis}/pdf:
+ *   get:
+ *     summary: Cetak kartu ujian UTS / UAS (PDF A4 landscape) — ditolak 403 bila belum memenuhi batas pembayaran
+ *     tags: [MahasiswaPortal]
+ *     security: [{ mahasiswaBearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: jenis, required: true, schema: { type: string, enum: [uts, uas] } }
+ */
+router.get(
+  '/kartu-ujian/:jenis',
+  catchAsync(async (req, res) =>
+    sendResponse(res, 200, { message: 'Kartu ujian fetched', data: await kartuUjianService.getKartuUjianData(req.mahasiswa.id, req.params.jenis) })
+  )
+);
+router.get(
+  '/kartu-ujian/:jenis/pdf',
+  catchAsync(async (req, res) => {
+    const data = await kartuUjianService.getKartuUjianData(req.mahasiswa.id, req.params.jenis);
+    if (!data.bolehCetak) throw new ApiError(403, data.pesanCekal);
+    const doc = buildKartuUjianPdf(data);
+    // Nama file khusus & mudah dikenali: Kartu-UTS-NAMA-NIM.pdf (karakter tak aman → '-').
+    const nama = String(data.mahasiswa.namaLengkap || '')
+      .replace(/[\\/:*?"<>|]/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-');
+    const namaFile = `Kartu-${data.jenis.toUpperCase()}-${nama}-${data.mahasiswa.nim}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${namaFile}"`);
+    doc.pipe(res);
+  })
+);
+
+/**
+ * @swagger
  * /mahasiswa-portal/pembayaran:
  *   get:
  *     summary: Riwayat pembayaran kuliah mahasiswa yang login (per semester, beserta sisa tagihan)
@@ -564,6 +627,9 @@ router.get('/ktm/pdf', mahasiswaPortalController.ktmPdf);
  *       200:
  *         description: Ringkasan & daftar tagihan semester dengan pembayarannya
  */
+// Kontrak kuliah kelas-kelas di KRS mahasiswa.
+router.get('/kontrak-kuliah', kontrakKuliahController.listMahasiswa);
+router.get('/kontrak-kuliah/:jadwalKuliahId/file', kontrakKuliahController.fileMahasiswa);
 router.get('/pembayaran', mahasiswaPortalController.listPembayaran);
 
 /**

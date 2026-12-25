@@ -6,6 +6,8 @@ const validate = require('../middlewares/validate.middleware');
 const authenticateDosen = require('../middlewares/dosenAuth.middleware');
 const authenticateMahasiswa = require('../middlewares/mahasiswaAuth.middleware');
 const service = require('../services/elearning.service');
+const soalAi = require('../services/soalAi.service');
+const pengaturanFitur = require('../services/pengaturanFitur.service');
 const { sendWorkbook } = require('../utils/excel');
 
 /**
@@ -63,6 +65,12 @@ const { sendWorkbook } = require('../utils/excel');
  * /dosen-portal/elearning/import-soal:
  *   post:
  *     summary: Baca soal kuis dari Excel (body file base64) — tidak menyimpan, hasil dimuat ke form kuis
+ *     tags: [Elearning]
+ *     security: [{ bearerAuth: [] }]
+ * /dosen-portal/elearning/soal-ai:
+ *   post:
+ *     summary: Buat soal kuis dari materi (PDF / PPTX / DOCX, data URL) dengan AI — tidak menyimpan, hasil dimuat ke form kuis
+ *     description: Body file, namaFile, jumlahSoal (1–50), jumlahPilihan (2–6), jenisJawaban (SATU/MULTI/CAMPURAN), tingkat (MUDAH/SEDANG/SULIT/CAMPURAN), catatan. Butuh ANTHROPIC_API_KEY.
  *     tags: [Elearning]
  *     security: [{ bearerAuth: [] }]
  * /dosen-portal/elearning/konten/{id}/suka:
@@ -178,11 +186,15 @@ const kontenSchema = Joi.object({
         pertanyaan: Joi.string().trim().allow(''),
         pilihan: Joi.array().items(Joi.string().allow('')).min(2).max(6),
         jawabanBenar: Joi.number().integer().min(0).allow(null),
+        multiJawaban: Joi.boolean().default(false),
+        jawabanBenarList: Joi.array().items(Joi.number().integer().min(0)).max(6).allow(null),
       })
     )
     .default([]),
 });
 const id = (req, key = 'id') => Number(req.params[key]);
+// Jawaban satu soal kuis: indeks pilihan (soal satu jawaban) atau array indeks (soal multi jawaban).
+const nilaiJawaban = Joi.alternatives().try(Joi.number().integer(), Joi.array().items(Joi.number().integer()).max(6)).allow(null);
 
 // ---- Dosen ----
 const dosen = express.Router();
@@ -195,6 +207,33 @@ dosen.post(
     const data = await service.importSoal(req.body.file);
     const dilewati = data.errors.length ? `, ${data.errors.length} baris dilewati` : '';
     sendResponse(res, 200, { message: `${data.soal.length} soal terbaca${dilewati}`, data });
+  })
+);
+// Status fitur opsional untuk form konten dosen (saklar di Modul Admin → Pengaturan Fitur).
+dosen.get(
+  '/fitur',
+  catchAsync(async (req, res) =>
+    sendResponse(res, 200, { message: 'Fitur fetched', data: { soalAi: await pengaturanFitur.isAktif(pengaturanFitur.FITUR.SOAL_AI) } })
+  )
+);
+dosen.post(
+  '/soal-ai',
+  validate(
+    Joi.object({
+      file: Joi.string().required().messages({ 'any.required': 'File materi wajib diunggah' }),
+      namaFile: Joi.string().trim().max(255).required(),
+      jumlahSoal: Joi.number().integer().min(1).max(50).required(),
+      jumlahPilihan: Joi.number().integer().min(2).max(6).required(),
+      jenisJawaban: Joi.string().valid('SATU', 'MULTI', 'CAMPURAN').default('SATU'),
+      tingkat: Joi.string().valid('MUDAH', 'SEDANG', 'SULIT', 'CAMPURAN').default('CAMPURAN'),
+      catatan: Joi.string().trim().max(500).allow('', null),
+    })
+  ),
+  catchAsync(async (req, res) => {
+    await pengaturanFitur.pastikanAktif(pengaturanFitur.FITUR.SOAL_AI, 'Fitur buat soal dengan AI sedang dinonaktifkan oleh admin');
+    const data = await soalAi.buatSoalDariMateri(req.body);
+    const kurang = data.soal.length < data.diminta ? ` dari ${data.diminta} yang diminta` : '';
+    sendResponse(res, 200, { message: `${data.soal.length} soal dibuat AI${kurang}`, data });
   })
 );
 dosen.get(
@@ -222,7 +261,25 @@ dosen.get(
     await sendWorkbook(res, workbook, filename);
   })
 );
-dosen.get('/kelas', catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Kelas fetched', data: await service.listKelasDosen(req.dosen.id, req.tahunAjaranId) })));
+// Excel laporan + semua file jawaban mahasiswa (folder per tugas) dalam satu ZIP.
+dosen.get(
+  '/kelas/:jadwalKuliahId/laporan-tugas/export-zip',
+  catchAsync(async (req, res) => {
+    const { buffer, filename } = await service.exportLaporanTugasZip(req.dosen.id, id(req, 'jadwalKuliahId'), Number(req.query.kontenId) || null);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
+  })
+);
+// ?semua=1 → kelas seluruh semester (pilihan kelas Laporan Tugas); default tahun akademik terpilih / tahun ajaran aktif.
+dosen.get(
+  '/kelas',
+  catchAsync(async (req, res) =>
+    sendResponse(res, 200, { message: 'Kelas fetched', data: await service.listKelasDosen(req.dosen.id, req.tahunAjaranId, { semua: req.query.semua === '1' }) })
+  )
+);
+dosen.get('/kelas-riwayat', catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Riwayat kelas fetched', data: await service.riwayatKelasDosen(req.dosen.id) })));
 dosen.get(
   '/kelas/:jadwalKuliahId',
   catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Kelas fetched', data: await service.kelasDosen(req.dosen.id, id(req, 'jadwalKuliahId')) }))
@@ -354,7 +411,7 @@ mahasiswa.post(
 );
 mahasiswa.put(
   '/:id/draf',
-  validate(Joi.object({ jawaban: Joi.object().pattern(Joi.string(), Joi.number().integer().allow(null)).required() })),
+  validate(Joi.object({ jawaban: Joi.object().pattern(Joi.string(), nilaiJawaban).required() })),
   catchAsync(async (req, res) => sendResponse(res, 200, { message: 'Draf tersimpan', data: await service.simpanDrafKuis(req.mahasiswa.id, id(req), req.body.jawaban) }))
 );
 mahasiswa.post(
@@ -368,7 +425,7 @@ mahasiswa.post(
 );
 mahasiswa.post(
   '/:id/jawaban',
-  validate(Joi.object({ jawaban: Joi.object().pattern(Joi.string(), Joi.number().integer().allow(null)).required() })),
+  validate(Joi.object({ jawaban: Joi.object().pattern(Joi.string(), nilaiJawaban).required() })),
   catchAsync(async (req, res) => {
     const data = await service.kirimJawaban(req.mahasiswa.id, id(req), req.body.jawaban);
     sendResponse(res, 200, { message: data.tampilkanHasil ? `Jawaban terkirim — skor ${data.skor}` : 'Jawaban terkirim', data });
